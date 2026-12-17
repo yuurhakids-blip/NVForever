@@ -52,9 +52,9 @@ class StageTests(unittest.TestCase):
 
 class BuildProfileTests(unittest.TestCase):
     def test_apk_stages_the_library_from_the_selected_cargo_profile(self):
-        for flags, profile, cargo_flags in (
-            ([], "android-dev", ["--profile", "android-dev"]),
-            (["--release"], "release", ["--release"]),
+        for flags, profile, cargo_flags, variant in (
+            ([], "android-dev", ["--profile", "android-dev"], "debug"),
+            (["--release"], "release", ["--release"], "release"),
         ):
             with self.subTest(profile=profile), tempfile.TemporaryDirectory() as name:
                 root = Path(name)
@@ -79,13 +79,15 @@ class BuildProfileTests(unittest.TestCase):
                 ):
                     build.main()
 
-                output.assert_called_once_with(root / "android/app/build/outputs/apk/debug/app-debug.apk")
+                output.assert_called_once_with(
+                    root / f"android/app/build/outputs/apk/{variant}/app-{variant}.apk"
+                )
                 cargo, gradle = [call.args[0] for call in run.call_args_list]
                 self.assertEqual(cargo, [
                     "cargo", "build", "--manifest-path", "engine/Cargo.toml", "-p", "nvf-android",
                     "--lib", "--target", build.TARGET, "--locked", *cargo_flags,
                 ])
-                self.assertEqual(gradle[-2:], [":app:clean", ":app:assembleDebug"])
+                self.assertEqual(gradle[-2:], [":app:clean", f":app:assemble{variant.capitalize()}"])
                 staged = root / "native-libs/arm64-v8a/libnvf_android.so"
                 self.assertEqual(staged.read_text(encoding="utf-8"), profile)
 

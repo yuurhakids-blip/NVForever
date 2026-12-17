@@ -67,7 +67,7 @@ final class MobileLauncher {
     private JSONObject state, news, updateInfo;
     private Page page;
     private String tab = "Gameplay";
-    private String driverInfo = "Checking the system Vulkan driver…";
+    private String driverInfo = "Not checked. Tap below to query the system Vulkan driver.";
     private String message = "";
     private String updateProgress = "";
     private boolean busy, running, newsFetching, resumed, driverProbeRunning;
@@ -165,7 +165,6 @@ final class MobileLauncher {
         actions = row(); actions.setBackgroundColor(panel); space(actions, 8, 2); root.addView(actions);
         activity.setContentView(root); root.requestApplyInsets();
         render();
-        probeVulkanDriver();
     }
 
     private static int color(JSONObject colors, String key) throws JSONException { return (int) colors.getLong(key); }
@@ -560,7 +559,7 @@ final class MobileLauncher {
         LinearLayout detected = card("Detected Vulkan GPU");
         add(detected, label("Read from Android's Vulkan loader; the game uses the same system driver.", 14, weak));
         add(detected, label(driverInfo, 16, text));
-        add(detected, tap(driverProbeRunning ? "Checking driver…" : "Refresh driver info",
+        add(detected, tap(driverProbeRunning ? "Checking driver…" : "Check driver info",
             false, !driverProbeRunning && !busy, this::probeVulkanDriver));
 
         LinearLayout turnip = card("Turnip driver");
@@ -586,7 +585,7 @@ final class MobileLauncher {
             String result;
             try {
                 result = vulkanDriverInfo();
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException | LinkageError e) {
                 result = "Could not query Vulkan: " + e.getMessage();
             }
             String info = result;
