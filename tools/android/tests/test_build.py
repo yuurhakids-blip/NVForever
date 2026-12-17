@@ -79,13 +79,14 @@ class BuildProfileTests(unittest.TestCase):
                 ):
                     build.main()
 
-                output.assert_called_once_with(root / "android/app/build/outputs/apk/debug/app-debug.apk")
+                variant = "release" if profile == "release" else "debug"
+                output.assert_called_once_with(root / f"android/app/build/outputs/apk/{variant}/app-{variant}.apk")
                 cargo, gradle = [call.args[0] for call in run.call_args_list]
                 self.assertEqual(cargo, [
                     "cargo", "build", "--manifest-path", "engine/Cargo.toml", "-p", "nvf-android",
                     "--lib", "--target", build.TARGET, "--locked", *cargo_flags,
                 ])
-                self.assertEqual(gradle[-2:], [":app:clean", ":app:assembleDebug"])
+                self.assertEqual(gradle[-2:], [":app:clean", f":app:assemble{variant.title()}"])
                 staged = root / "native-libs/arm64-v8a/libnvf_android.so"
                 self.assertEqual(staged.read_text(encoding="utf-8"), profile)
 
