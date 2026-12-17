@@ -39,12 +39,12 @@ fn first_run_seeds_mobile_performance_without_overwriting_existing_graphics_choi
     let config = fixture.home().join(fnv_install::CONFIG_FILE);
     let defaults = fs::read_to_string(&config).unwrap();
     for (key, value) in [
-        ("upscaler", "FSR 3.1"),
+        ("upscaler", "Off"),
         ("upscaler-quality", "Performance"),
         ("frame-cap", "0.20"),
         ("shadow-filter", "Fast"),
         ("mobile-performance", "Battery"),
-        ("mobile-resolution", "50% (FSR)"),
+        ("mobile-resolution", "50% (FSR off)"),
         ("mobile-fps", "30"),
     ] {
         assert_eq!(ini_get(&defaults, "Settings", key).as_deref(), Some(value), "{key}");

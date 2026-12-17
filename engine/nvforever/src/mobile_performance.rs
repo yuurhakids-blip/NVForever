@@ -22,7 +22,7 @@ pub fn enabled() -> bool {
 }
 
 const FSR_UNAVAILABLE: &str =
-    "Needs FSR 3.1 support from the current Vulkan renderer; native rendering stays available.";
+    "Needs FSR 3.1 support from the current Vulkan renderer; native and no-upscale modes stay available.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rendering {
@@ -31,14 +31,20 @@ enum Rendering {
     Balanced,
     Performance,
     UltraPerformance,
+    Plain75,
+    Plain50,
+    Plain33,
 }
 impl Rendering {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::Native,
         Self::Quality,
         Self::Balanced,
         Self::Performance,
         Self::UltraPerformance,
+        Self::Plain75,
+        Self::Plain50,
+        Self::Plain33,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -47,6 +53,9 @@ impl Rendering {
             Self::Balanced => "59% (FSR)",
             Self::Performance => "50% (FSR)",
             Self::UltraPerformance => "33% (FSR)",
+            Self::Plain75 => "75% (FSR off)",
+            Self::Plain50 => "50% (FSR off)",
+            Self::Plain33 => "33% (FSR off)",
         }
     }
     fn named(name: &str) -> Option<Self> {
@@ -56,18 +65,32 @@ impl Rendering {
     }
     fn request(self) -> UpscalerChoice {
         match self {
-            Self::Native => UpscalerChoice::Off,
+            Self::Native | Self::Plain75 | Self::Plain50 | Self::Plain33 => UpscalerChoice::Off,
             Self::Quality => UpscalerChoice::Fsr(UpscaleQuality::Quality),
             Self::Balanced => UpscalerChoice::Fsr(UpscaleQuality::Balanced),
             Self::Performance => UpscalerChoice::Fsr(UpscaleQuality::Performance),
             Self::UltraPerformance => UpscalerChoice::Fsr(UpscaleQuality::UltraPerformance),
         }
     }
+    fn scale(self) -> f32 {
+        match self {
+            Self::Plain75 => 0.75,
+            Self::Plain50 => 0.5,
+            Self::Plain33 => 0.33,
+            _ => 1.0,
+        }
+    }
+    fn from_scale(scale: f32) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.scale() == scale)
+    }
     fn from_request(request: UpscalerChoice) -> Option<Self> {
         Self::ALL.into_iter().find(|r| r.request() == request)
     }
+    fn is_plain(self) -> bool {
+        matches!(self, Self::Plain75 | Self::Plain50 | Self::Plain33)
+    }
     fn unavailable(self, world: &World) -> Option<String> {
-        (self != Self::Native
+        (!matches!(self, Self::Native | Self::Plain75 | Self::Plain50 | Self::Plain33)
             && !world
                 .get_resource::<crate::fsr::FsrSupport>()
                 .is_some_and(|s| s.0))
@@ -99,7 +122,7 @@ impl Preset {
     }
     fn rendering(self) -> Rendering {
         match self {
-            Self::Battery => Rendering::Performance,
+            Self::Battery => Rendering::Plain50,
             Self::Balanced => Rendering::Quality,
             Self::Quality => Rendering::Native,
         }
@@ -113,17 +136,30 @@ impl Preset {
     }
 }
 
-fn rendering_chosen(world: &World) -> String {
-    Rendering::from_request(world.resource::<Graphics>().upscaler)
-        .map_or(CUSTOM, Rendering::name)
-        .to_string()
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+struct MobileRenderScale(f32);
+impl Default for MobileRenderScale {
+    fn default() -> Self {
+        Self(1.0)
+    }
 }
-fn matched_preset(cap: u32, graphics: &Graphics) -> &'static str {
+
+fn rendering_mode(world: &World) -> Option<Rendering> {
+    rendering_mode_from(
+        world.resource::<Graphics>().upscaler,
+        world.resource::<MobileRenderScale>().0,
+    )
+}
+fn rendering_chosen(world: &World) -> String {
+    rendering_mode(world).map_or(CUSTOM, Rendering::name).to_string()
+}
+fn matched_preset(cap: u32, graphics: &Graphics, scale: MobileRenderScale) -> &'static str {
     Preset::ALL
         .into_iter()
         .find(|p| {
             p.cap() == cap
                 && p.rendering().request() == graphics.upscaler
+                && p.rendering().scale() == scale.0
                 && p.shadow_filter() == graphics.shadow_filter
         })
         .map_or(CUSTOM, Preset::name)
@@ -135,24 +171,33 @@ fn preset_chosen(world: &World) -> String {
     ) else {
         return CUSTOM.into();
     };
-    matched_preset(pace.cap, graphics).to_string()
+    matched_preset(pace.cap, graphics, *world.resource::<MobileRenderScale>()).to_string()
 }
 fn log_reading(
     pace: Res<FramePace>,
     graphics: Res<Graphics>,
-    mut before: Local<Option<(u32, UpscalerChoice, ShadowFilteringMethod)>>,
+    scale: Res<MobileRenderScale>,
+    mut before: Local<Option<(u32, UpscalerChoice, ShadowFilteringMethod, u32)>>,
 ) {
-    let now = (pace.cap, graphics.upscaler, graphics.shadow_filter);
+    let now = (pace.cap, graphics.upscaler, graphics.shadow_filter, scale.0.to_bits());
     if *before == Some(now) {
         return;
     }
     *before = Some(now);
     info!(
         "mobile performance: {}; frame cap {}; requested world {}",
-        matched_preset(pace.cap, &graphics),
+        matched_preset(pace.cap, &graphics, *scale),
         now.0,
-        Rendering::from_request(now.1).map_or(CUSTOM, Rendering::name)
+        rendering_mode_from(graphics.upscaler, scale.0).map_or(CUSTOM, Rendering::name)
     );
+}
+
+fn rendering_mode_from(upscaler: UpscalerChoice, scale: f32) -> Option<Rendering> {
+    if upscaler == UpscalerChoice::Off {
+        Rendering::from_scale(scale)
+    } else {
+        Rendering::from_request(upscaler)
+    }
 }
 
 fn names(mut names: Vec<String>, current: String) -> Vec<String> {
@@ -184,7 +229,7 @@ fn pick_rendering(world: &mut World, name: &str) -> bool {
     if settings.disabled_status(world, upscaler).is_some() {
         return false;
     }
-    let backend = if rendering == Rendering::Native {
+    let backend = if rendering.request() == UpscalerChoice::Off {
         "Off"
     } else {
         "FSR 3.1"
@@ -199,7 +244,53 @@ fn pick_rendering(world: &mut World, name: &str) -> bool {
     if let UpscalerChoice::Fsr(q) = rendering.request() {
         settings::pick(world, quality, q.name());
     }
-    world.resource::<Graphics>().upscaler == rendering.request()
+    let selected = world.resource::<Graphics>().upscaler == rendering.request();
+    if selected {
+        world.resource_mut::<MobileRenderScale>().0 = rendering.scale();
+    }
+    selected
+}
+
+fn load_rendering(world: &mut World, name: &str) -> bool {
+    if name.eq_ignore_ascii_case(CUSTOM) {
+        return true;
+    }
+    let Some(rendering) = Rendering::named(name) else {
+        return false;
+    };
+    if rendering.is_plain() {
+        world.resource_mut::<Graphics>().upscaler = UpscalerChoice::Off;
+    }
+    world.resource_mut::<MobileRenderScale>().0 = rendering.scale();
+    true
+}
+
+fn mobile_render_size(output: UVec2, scale: f32) -> Option<UVec2> {
+    if scale >= 1.0 || output.min_element() == 0 {
+        return None;
+    }
+    Some(UVec2::new(
+        (output.x as f32 * scale).round().max(1.0) as u32,
+        (output.y as f32 * scale).round().max(1.0) as u32,
+    ))
+}
+
+fn apply_mobile_render_scale(
+    scale: Res<MobileRenderScale>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut wanted: Option<ResMut<crate::upscaler::scale::RenderScaleWanted>>,
+) {
+    if !cfg!(target_os = "android") {
+        return;
+    }
+    let (Some(mut wanted), Ok(window)) = (wanted, windows.single()) else {
+        return;
+    };
+    let output = UVec2::new(window.physical_width(), window.physical_height());
+    let next = mobile_render_size(output, scale.0);
+    if wanted.0 != next {
+        wanted.0 = next;
+    }
 }
 /// A synchronous request to the canonical row, not another persisted cap.
 struct FrameLimit {
@@ -290,6 +381,7 @@ fn preset_label(world: &World, name: &str) -> String {
 pub fn register(app: &mut App) {
     app.init_resource::<ThermalSettings>()
         .init_resource::<ThermalRuntime>()
+        .init_resource::<MobileRenderScale>()
         .init_resource::<Time<Real>>()
         .add_message::<bevy::window::AppLifecycle>()
         .add_message::<bevy::window::WindowFocused>()
@@ -297,6 +389,7 @@ pub fn register(app: &mut App) {
             Update,
             (
                 thermal_update.before(crate::upscaler::follow_request),
+                apply_mobile_render_scale.before(crate::upscaler::follow_request),
                 log_reading,
             ),
         );
@@ -315,7 +408,7 @@ pub fn register(app: &mut App) {
         setting(
             PRESET_KEY,
             "Mobile preset",
-            "Battery: 30 FPS, 50%, Fast shadows. Balanced: 60 FPS, 67%; Quality: 60 FPS, native. Lower resolutions need FSR. Android supplies Vulkan drivers; Turnip must be installed system-wide.",
+            "Battery: 30 FPS, 50% render scale with FSR off, Fast shadows. Balanced: 60 FPS with FSR Quality; Quality: 60 FPS, native. Use an FSR mode to reconstruct a lower resolution, or choose a plain render scale to reduce GPU work without temporal reconstruction.",
         ),
         ChoiceList {
             names: |w| {
@@ -339,7 +432,7 @@ pub fn register(app: &mut App) {
         setting(
             RESOLUTION_KEY,
             "Mobile world resolution",
-            "World width and height as a percentage of the display. 33% to 67% use FSR and need renderer support. Native uses full resolution. Menus keep the display's resolution.",
+            "Choose FSR reconstruction at 33% to 67%, or plain 75%, 50% or 33% rendering with FSR off. Plain scales do not need FSR; the image and menus still use the display's resolution.",
         ),
         ChoiceList {
             names: |w| {
@@ -354,7 +447,7 @@ pub fn register(app: &mut App) {
             chosen: rendering_chosen,
             pick: pick_rendering,
             save: rendering_chosen,
-            load: |_, name| name.eq_ignore_ascii_case(CUSTOM) || Rendering::named(name).is_some(),
+            load: load_rendering,
             ask_keep: false,
         },
     );
@@ -577,7 +670,10 @@ fn thermal_status(world: &World) -> String {
         level => format!(
             "{} - {cap} FPS; world {}",
             if level == Level::Hot { "Hot" } else { "Warm" },
-            Rendering::from_request(crate::upscaler::effective(world))
+            rendering_mode_from(
+                crate::upscaler::effective(world),
+                world.resource::<MobileRenderScale>().0,
+            )
                 .map_or(CUSTOM, Rendering::name)
         ),
     }
@@ -675,8 +771,9 @@ mod tests {
         assert_eq!(app.world().resource::<FramePace>().cap, 30);
         assert_eq!(
             app.world().resource::<Graphics>().upscaler,
-            UpscalerChoice::Fsr(UpscaleQuality::Performance)
+            UpscalerChoice::Off
         );
+        assert_eq!(app.world().resource::<MobileRenderScale>().0, 0.5);
         assert_eq!(preset_chosen(app.world()), "Battery");
         assert_eq!(
             app.world().resource::<FramePace>().sync,
@@ -708,21 +805,47 @@ mod tests {
         );
         assert_eq!(app.world().resource::<FramePace>().cap, 60);
     }
+
     #[test]
-    fn unsupported_fsr_refuses_the_whole_preset_before_cap_or_render_changes() {
+    fn no_upscale_resolution_uses_plain_render_scale_and_fsr_remains_optional() {
+        let mut app = app(false);
+        assert!(pick(&mut app, RESOLUTION_KEY, "50% (FSR off)"));
+        assert_eq!(app.world().resource::<Graphics>().upscaler, UpscalerChoice::Off);
+        assert_eq!(app.world().resource::<MobileRenderScale>().0, 0.5);
+        assert_eq!(rendering_chosen(app.world()), "50% (FSR off)");
+        assert_eq!(
+            mobile_render_size(UVec2::new(2400, 1080), 0.5),
+            Some(UVec2::new(1200, 540))
+        );
+        assert_eq!(mobile_render_size(UVec2::new(2400, 1080), 1.0), None);
+        assert_eq!(mobile_render_size(UVec2::ZERO, 0.5), None);
+
+        app.world_mut().resource_mut::<crate::fsr::FsrSupport>().0 = true;
+        assert!(pick(&mut app, RESOLUTION_KEY, "67% (FSR)"));
+        assert_eq!(
+            app.world().resource::<Graphics>().upscaler,
+            UpscalerChoice::Fsr(UpscaleQuality::Quality)
+        );
+        assert_eq!(app.world().resource::<MobileRenderScale>().0, 1.0);
+    }
+    #[test]
+    fn unsupported_fsr_keeps_no_upscale_choices_and_refuses_fsr_presets() {
         let mut app = app(false);
         set_cap(&mut app, 120);
         let preset = row(app.world(), PRESET_KEY).unwrap();
         assert!(
             app.world()
                 .resource::<Settings>()
-                .choice_unavailable(app.world(), preset, "Battery")
+                .choice_unavailable(app.world(), preset, "Balanced")
                 .is_some()
         );
-        assert!(!pick(&mut app, PRESET_KEY, "Battery"));
+        assert!(pick(&mut app, PRESET_KEY, "Battery"));
+        assert_eq!(app.world().resource::<Graphics>().upscaler, UpscalerChoice::Off);
+        assert_eq!(app.world().resource::<MobileRenderScale>().0, 0.5);
+        assert!(!pick(&mut app, PRESET_KEY, "Balanced"));
         assert!(!pick_rendering(app.world_mut(), "50% (FSR)"));
         assert!(!pick_rendering(app.world_mut(), "33% (FSR)"));
-        assert_eq!(app.world().resource::<FramePace>().cap, 120);
+        assert_eq!(app.world().resource::<FramePace>().cap, 30);
         assert_eq!(
             app.world().resource::<Graphics>().upscaler,
             UpscalerChoice::Off
@@ -807,11 +930,11 @@ mod tests {
         );
         assert_eq!(
             fnv_install::ini_get(&saved, "Settings", "upscaler"),
-            Some("FSR 3.1".into())
+            Some("Off".into())
         );
         assert_eq!(
-            fnv_install::ini_get(&saved, "Settings", "upscaler-quality"),
-            Some("Performance".into())
+            fnv_install::ini_get(&saved, "Settings", RESOLUTION_KEY),
+            Some("50% (FSR off)".into())
         );
         // Reload only these canonical and aggregate rows. Other settings have global
         // library selectors unrelated to this test and must not be replayed here.

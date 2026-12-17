@@ -39,7 +39,8 @@ use super::prep::{Policy, PreparedUpscale, UpscaleRenderer, UpscaleSettings};
 
 /// The resolution the 3D scene is asked to cost, as a size: the scene is drawn with the same
 /// number of pixels at the window's aspect ([`render_size`]). `None`: drawn at the window's
-/// size. Written by `window_mode::apply_display` (macOS), read by `graphics::apply`.
+/// size. Written by `window_mode::apply_display` (macOS) or Android mobile settings, read by
+/// `graphics::apply`.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderScaleWanted(pub Option<UVec2>);
 

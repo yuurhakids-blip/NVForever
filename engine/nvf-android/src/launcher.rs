@@ -35,22 +35,3 @@ pub extern "system" fn Java_org_nvforever_android_MobileLauncher_request(
         }
     }
 }
-
-#[no_mangle]
-pub extern "system" fn Java_org_nvforever_android_MobileLauncher_vulkanDriverInfo(
-    mut env: JNIEnv<'_>,
-    _class: JClass<'_>,
-) -> jstring {
-    match nvforever::android_vulkan_driver_info() {
-        Ok(info) => match env.new_string(info) {
-            Ok(value) => value.into_raw(),
-            Err(_) => std::ptr::null_mut(),
-        },
-        Err(error) => {
-            if !env.exception_check().unwrap_or(false) {
-                let _ = env.throw_new("java/io/IOException", error);
-            }
-            std::ptr::null_mut()
-        }
-    }
-}

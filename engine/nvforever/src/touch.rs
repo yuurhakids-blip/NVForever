@@ -1466,7 +1466,7 @@ fn labels(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         GlobalZIndex(2900),
         TouchVisual::EditorPanel,
     ));
-    for (i, label) in layout::EDIT_ACTIONS.iter().enumerate() {
+    for (i, label) in profiles::ACTIONS.iter().enumerate() {
         commands.spawn((
             Text::new(*label),
             TextFont {
@@ -1777,7 +1777,7 @@ fn show_labels(
             }
             TouchVisual::EditorAction(i) => {
                 if tray_page && ![0,1,9,10].contains(&i) {*visibility=Visibility::Hidden;continue;}
-                if (aiming_page || styles_page) && i >= 12 {
+                if (aiming_page && i >= 12) || (styles_page && i >= profiles::ACTIONS.len()) {
                     *visibility = Visibility::Hidden;
                     continue;
                 }
@@ -1854,7 +1854,7 @@ fn show_labels(
                         }
                     };
                 }
-                editing && !panel_hidden && (!(aiming_page || styles_page) || i < 12)
+                editing && !panel_hidden && (!aiming_page || i < 12)
             }
             TouchVisual::EditorToggle => {
                 rect = Some(layout::editor_toggle_rect(size, editor_collapsed, editor_bottom));

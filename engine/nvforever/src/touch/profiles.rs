@@ -150,7 +150,7 @@ pub const SLOT_NAMES: &[&str] = &[
 ];
 pub const MAX_SLOTS: usize = 8;
 pub const MAX_FILE_BYTES: u64 = 128 * 1024;
-pub const ACTIONS: [&str; 12] = [
+pub const ACTIONS: [&str; 14] = [
     "Theme",
     "Shape",
     "Icons",
@@ -163,6 +163,8 @@ pub const ACTIONS: [&str; 12] = [
     "Save",
     "Cancel",
     "Layout",
+    "Add layout",
+    "Delete layout",
 ];
 
 pub fn cycle<'a>(current: &str, ids: impl IntoIterator<Item = &'a str>) -> &'a str {

@@ -1656,11 +1656,6 @@ pub fn run_android() {
     }
 }
 
-#[cfg(target_os = "android")]
-pub fn android_vulkan_driver_info() -> Result<String, String> {
-    android::vulkan_driver_info()
-}
-
 fn register_codemod_asset_consumers(app: &mut App) {
     app.add_systems(
         Update,

@@ -70,12 +70,12 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
         let mut text = ini.clone();
         let mut changed = false;
         for (section, key, value) in [
-            ("Settings", "upscaler", "FSR 3.1"),
+            ("Settings", "upscaler", "Off"),
             ("Settings", "upscaler-quality", "Performance"),
             ("Settings", "frame-cap", "0.20"),
             ("Settings", "shadow-filter", "Fast"),
             ("Settings", "mobile-performance", "Battery"),
-            ("Settings", "mobile-resolution", "50% (FSR)"),
+            ("Settings", "mobile-resolution", "50% (FSR off)"),
             ("Settings", "mobile-fps", "30"),
         ] {
             if ini_get(&text, section, key).is_none() {

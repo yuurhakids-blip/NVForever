@@ -50,7 +50,6 @@ import org.json.JSONObject;
 final class MobileLauncher {
     static { System.loadLibrary("nvf_android"); }
     private static native String request(String home, String payload) throws IOException;
-    private static native String vulkanDriverInfo() throws IOException;
 
     private enum Page {
         HOME("Home"), GRAPHICS("Graphics"), SETTINGS("Settings"), MODS("Mods"), GAME("Game folder");
@@ -67,10 +66,9 @@ final class MobileLauncher {
     private JSONObject state, news, updateInfo;
     private Page page;
     private String tab = "Gameplay";
-    private String driverInfo = "Not checked. Tap below to query the system Vulkan driver.";
     private String message = "";
     private String updateProgress = "";
-    private boolean busy, running, newsFetching, resumed, driverProbeRunning;
+    private boolean busy, running, newsFetching, resumed;
     private boolean updateChecked, updateChecking, updatePrompted, updateDownloading;
     private final AtomicBoolean updateCancel = new AtomicBoolean(false);
     private volatile HttpsURLConnection activeDownload;
@@ -556,45 +554,8 @@ final class MobileLauncher {
     }
 
     private void graphicsPage() {
-        LinearLayout detected = card("Detected Vulkan GPU");
-        add(detected, label("Read from Android's Vulkan loader; the game uses the same system driver.", 14, weak));
-        add(detected, label(driverInfo, 16, text));
-        add(detected, tap(driverProbeRunning ? "Checking driver…" : "Check driver info",
-            false, !driverProbeRunning && !busy, this::probeVulkanDriver));
-
-        LinearLayout turnip = card("Turnip driver");
-        add(turnip, label("Android owns the active graphics driver. NVForever cannot install or replace Turnip from an ordinary app. If your firmware offers per-app game drivers, select one in Developer options; installing a system driver requires device-specific firmware or root.", 15, weak));
-        add(turnip, tap("Open Android Developer options", true, !busy, activity::openDeveloperOptions));
-        add(turnip, tap("Open mobile graphics settings", false, true, () -> {
-            page = Page.SETTINGS;
-            tab = "Mobile";
-            scroll.scrollTo(0, 0);
-            render();
-        }));
-
         LinearLayout performance = card("Performance");
-        add(performance, label("Battery targets 30 FPS with 50% FSR resolution and fast shadows. Balanced targets 60 FPS. Lower render scales are available in Mobile settings; actual frame rate depends on the device, scene and thermal limits.", 15, weak));
-    }
-
-    private void probeVulkanDriver() {
-        if (driverProbeRunning) return;
-        driverProbeRunning = true;
-        driverInfo = "Checking the system Vulkan driver…";
-        if (page == Page.GRAPHICS) render();
-        new Thread(() -> {
-            String result;
-            try {
-                result = vulkanDriverInfo();
-            } catch (IOException | RuntimeException | LinkageError e) {
-                result = "Could not query Vulkan: " + e.getMessage();
-            }
-            String info = result;
-            activity.runOnUiThread(() -> {
-                driverProbeRunning = false;
-                driverInfo = info;
-                if (!activity.isDestroyed() && page == Page.GRAPHICS) renderHere();
-            });
-        }, "nvf-vulkan-driver-probe").start();
+        add(performance, label("Battery targets 30 FPS with 50% render resolution and FSR off. Enable FSR in Mobile settings for temporal reconstruction; actual frame rate depends on the device, scene and thermal limits.", 15, weak));
     }
 
     private void addMarkdown(LinearLayout box, String markdown, int previewLimit) {

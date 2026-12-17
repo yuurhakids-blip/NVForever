@@ -289,6 +289,37 @@ impl Config {
         self.extra["profiles"] = Value::Array(slots);
         Ok(())
     }
+    pub fn create_slot(&mut self) -> Result<usize, String> {
+        let slots = self.extra["profiles"].as_array().cloned().unwrap_or_default();
+        let slot = (0..super::profiles::MAX_SLOTS)
+            .find(|&slot| slots.get(slot).is_none_or(Value::is_null))
+            .ok_or("All touch layout slots are in use")?;
+        self.store_slot(slot)?;
+        Ok(slot)
+    }
+    pub fn delete_slot(&mut self, slot: usize) -> Result<(), String> {
+        if slot >= super::profiles::MAX_SLOTS {
+            return Err("Invalid profile slot".into());
+        }
+        let mut slots = self.extra["profiles"].as_array().cloned().unwrap_or_default();
+        let Some(entry) = slots.get(slot) else {
+            return Err("This slot has no saved layout".into());
+        };
+        if entry.is_null() {
+            return Err("This slot has no saved layout".into());
+        }
+        if entry["layout"]["version"].as_u64() != Some(1)
+            || entry["layout"]["tray"]["version"].as_u64().is_some_and(|version| version > 1)
+        {
+            return Err("This slot uses a newer layout version; kept unchanged".into());
+        }
+        slots[slot] = Value::Null;
+        while slots.last().is_some_and(Value::is_null) {
+            slots.pop();
+        }
+        self.extra["profiles"] = Value::Array(slots);
+        Ok(())
+    }
     pub fn load_slot(&mut self, slot: usize) -> Result<(), String> {
         let epoch=self.profile_epoch.wrapping_add(1);
         let value = &self.extra["profiles"][slot]["layout"];
@@ -614,7 +645,9 @@ impl Layout {
                     self.editor = Some(e);
                     return;
                 }
-                let actions = if e.tray { 4 } else if e.aiming || e.styles {
+                let actions = if e.tray { 4 } else if e.styles {
+                    14
+                } else if e.aiming {
                     12
                 } else if e.collapsed {
                     0
@@ -671,6 +704,19 @@ impl Layout {
                             }
                         };
                         self.message=match result{Ok(())=>"Preview changes here. Save keeps them; Cancel restores your layout and slots.".into(),Err(err)=>err};
+                    } else if e.styles && action == 12 {
+                        match self.config.create_slot() {
+                            Ok(slot) => {
+                                e.slot = slot;
+                                self.message = format!("Layout {} added. Save keeps it; Cancel restores your layout and slots.", slot + 1);
+                            }
+                            Err(error) => self.message = error,
+                        }
+                    } else if e.styles && action == 13 {
+                        self.message = match self.config.delete_slot(e.slot) {
+                            Ok(()) => format!("Layout {} deleted. Save keeps the change; Cancel restores it.", e.slot + 1),
+                            Err(error) => error,
+                        };
                     } else if e.aiming && action < 9 {
                         self.config.aiming.adjust(action);
                         self.message = if action == 5 {
@@ -869,6 +915,21 @@ mod tests {
         tap_editor(&mut layout, 10);
         assert!(layout.editor.is_none());
         assert_eq!(layout.config, original);
+    }
+
+    #[test]
+    fn editor_toolbar_adds_and_deletes_a_saved_touch_layout() {
+        let mut layout = Layout::default();
+        layout.open(true);
+        tap_editor(&mut layout, 12);
+        assert!(layout.editor.as_ref().unwrap().styles);
+        tap_editor(&mut layout, 12);
+        assert_eq!(layout.config.slot_name(0), Some("My layout 1"));
+        tap_editor(&mut layout, 13);
+        assert_eq!(layout.config.slot_name(0), None);
+        assert!(layout.message.contains("deleted"));
+        tap_editor(&mut layout, 10);
+        assert!(layout.config.slot_name(0).is_none(), "cancel also cancels the draft");
     }
     #[test]
     fn layout_reset_keeps_profile_library_and_does_not_change_aiming() {
@@ -1115,6 +1176,39 @@ mod tests {
         assert_eq!(c.slot_name(0), Some("My layout"));
         assert!(c.store_slot(super::super::profiles::MAX_SLOTS).is_err());
         assert_eq!(Config::decode(&c.encode()).unwrap(), c);
+    }
+
+    #[test]
+    fn saved_touch_layouts_can_be_added_and_removed_without_overwriting_other_slots() {
+        let mut config = Config::default();
+        config.apply_preset("combat");
+        let first = config.create_slot().unwrap();
+        assert_eq!(first, 0);
+        assert_eq!(config.slot_name(first), Some("My layout 1"));
+        config.apply_preset("left");
+        let second = config.create_slot().unwrap();
+        assert_eq!(second, 1);
+        assert_eq!(config.slot_name(second), Some("My layout 2"));
+
+        config.delete_slot(first).unwrap();
+        assert_eq!(config.slot_name(first), None);
+        assert_eq!(config.slot_name(second), Some("My layout 2"));
+        assert_eq!(config.create_slot().unwrap(), first, "deleted slots can be reused");
+        assert_eq!(Config::decode(&config.encode()).unwrap(), config);
+    }
+
+    #[test]
+    fn layout_slots_refuse_capacity_overflow_and_future_version_deletion() {
+        let mut config = Config::default();
+        for expected in 0..super::super::profiles::MAX_SLOTS {
+            assert_eq!(config.create_slot().unwrap(), expected);
+        }
+        assert!(config.create_slot().is_err());
+        let mut future = Config::default();
+        future.extra["profiles"] = json!([{"name":"Future","layout":{"version":99}}]);
+        let before = future.encode();
+        assert!(future.delete_slot(0).is_err());
+        assert_eq!(future.encode(), before);
     }
     #[test]
     fn unknown_slot_versions_and_unknown_disk_versions_are_kept() {

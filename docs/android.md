@@ -86,11 +86,11 @@ buttons light up. The layout editor's Hints action controls action names and the
 movement guide.
 The default touch layout now includes **Toggle View**, bound through the existing
 Toggle POV control (F by default); move, resize, show or hide it in Customize layout.
-The launcher's **Graphics** page reports the Vulkan GPU and driver identity when Android's
-driver exposes it, and links to Developer options for ROMs that offer per-app game drivers.
-NVForever cannot install or replace Turnip as a system driver. The Android package now
-advertises Vulkan 1.0 as its minimum; runtime rendering still depends on the required Vulkan
-extensions and the capabilities of the installed driver.
+The engine still requires Vulkan 1.0 and uses Android's system driver; the launcher no longer
+probes or displays GPU/driver identity or links to driver settings. Under **Mobile > Mobile
+performance**, choose a lower render scale with FSR off (50% by default) or select an FSR mode
+when temporal reconstruction is preferred. Plain scales reduce 3D render cost without requiring
+FSR support; the renderer still spatially scales the image to the display.
 
 Open **Pause > Settings > Mobile > Customize layout** for the touch editor.
 **Controls help / gesture practice** opens the isolated teaching screen. The compact editor
@@ -230,11 +230,12 @@ Android pixels, performance, save/Doc exit or loading-cure result is inferred.
 ## Mobile performance
 
 **Mobile > Mobile performance** offers
-Battery (30 FPS, 50% world resolution, Fast shadow filtering),
-Balanced (60 FPS, 67%, Smooth shadow filtering), and
+Battery (30 FPS, 50% render scale with FSR off, Fast shadow filtering),
+Balanced (60 FPS, FSR Quality at 67%, Smooth shadow filtering), and
 Quality (60 FPS, native, Smooth shadow filtering). The frame limit and world
-resolution can also be selected separately. Smaller world resolutions require FSR support.
-Unsupported choices explain why they are unavailable. Menus stay at display resolution.
+resolution can also be selected separately. The resolution list also has 75%, 50% and 33%
+plain render scales with FSR off; FSR remains an optional reconstruction mode.
+Unsupported FSR choices explain why they are unavailable. Menus stay at display resolution.
 
 Automatic thermal adjustment starts off. When enabled, warming temporarily limits
 frames to 45 or 30 FPS and may lower an already-selected FSR resolution. Native
