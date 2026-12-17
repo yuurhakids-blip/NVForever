@@ -200,13 +200,7 @@ public final class LauncherActivity extends Activity {
                 File stagedFile = new File(staging, displayName);
                 copyDocumentUri(uri, stagedFile);
                 org.json.JSONObject imported = launcher.importMod(stagedFile.getAbsolutePath(), null);
-                String modName = imported.optString("name", displayName);
-                int pluginCount = imported.optJSONArray("plugins") != null ? imported.optJSONArray("plugins").length() : 0;
-                int nativeCount = imported.optJSONArray("nativePlugins") != null ? imported.optJSONArray("nativePlugins").length() : 0;
-                String note = pluginCount > 0
-                    ? "Imported mod \"" + modName + "\" (" + pluginCount + " plugin" + (pluginCount == 1 ? "" : "s") + ")."
-                    : "Imported mod \"" + modName + "\".";
-                if (nativeCount > 0) note += " Detected " + nativeCount + " native plugin file(s) (.dll/.so). Windows NVSE plugin DLLs are not executed on Android.";
+                String note = launcher.handleImportResult(imported, displayName);
                 runOnUiThread(() -> working(false, note));
             } catch (Exception e) {
                 runOnUiThread(() -> working(false, "Mod import failed: " + e.getMessage()));
@@ -228,13 +222,7 @@ public final class LauncherActivity extends Activity {
                 File stagedDir = new File(staging, folderName);
                 copyDirectory(tree, rootId, stagedDir, new HashSet<>(), 0);
                 org.json.JSONObject imported = launcher.importMod(stagedDir.getAbsolutePath(), folderName);
-                String modName = imported.optString("name", folderName);
-                int pluginCount = imported.optJSONArray("plugins") != null ? imported.optJSONArray("plugins").length() : 0;
-                int nativeCount = imported.optJSONArray("nativePlugins") != null ? imported.optJSONArray("nativePlugins").length() : 0;
-                String note = pluginCount > 0
-                    ? "Imported mod \"" + modName + "\" (" + pluginCount + " plugin" + (pluginCount == 1 ? "" : "s") + ")."
-                    : "Imported mod \"" + modName + "\".";
-                if (nativeCount > 0) note += " Detected " + nativeCount + " native plugin file(s) (.dll/.so). Windows NVSE plugin DLLs are not executed on Android.";
+                String note = launcher.handleImportResult(imported, folderName);
                 runOnUiThread(() -> working(false, note));
             } catch (Exception e) {
                 runOnUiThread(() -> working(false, "Mod import failed: " + e.getMessage()));

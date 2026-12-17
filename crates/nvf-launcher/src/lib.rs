@@ -13,7 +13,7 @@ pub mod display;
 mod custom_theme;
 #[cfg(feature = "desktop")]
 mod dlss;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 mod fomod;
 #[cfg(feature = "desktop")]
 mod fonts;

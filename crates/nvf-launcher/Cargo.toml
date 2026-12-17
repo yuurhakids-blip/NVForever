@@ -17,7 +17,7 @@ desktop = [
     "dep:egui_commonmark", "dep:ureq", "dep:sha2", "dep:zip", "dep:tar", "dep:flate2",
     "dep:rfd", "dep:windows-sys", "dep:winresource", "dep:trash", "dep:bytemuck",
 ]
-mobile = ["dep:zip", "dep:tar", "dep:flate2"]
+mobile = ["dep:zip", "dep:tar", "dep:flate2", "dep:image"]
 
 # #4592: unsafe code only where the launcher calls Win32 (display.rs `monitors`, dlss.rs
 # `gpu_names`, gpu.rs `adapters`, each allowed there), and every unsafe block says why it is sound.

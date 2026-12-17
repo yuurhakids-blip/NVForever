@@ -16,6 +16,7 @@
 //! the later file in the plan's order. The schema leaves that open, and the note
 //! above says the format is "fuzzy" on priorities.
 
+#[cfg(feature = "desktop")]
 use eframe::egui::{self, Align2, RichText, ScrollArea};
 pub use crate::mod_archive::clean_name;
 use crate::mod_archive::{
@@ -209,6 +210,129 @@ pub struct Wizard {
     image: Option<PathBuf>,
 }
 
+#[derive(Clone, serde::Serialize)]
+pub struct WizardStepView {
+    pub title: String,
+    pub step_index: usize,
+    pub step_count: usize,
+    pub step_name: String,
+    pub folder_name: String,
+    pub can_back: bool,
+    pub can_next: bool,
+    pub can_install: bool,
+    pub note: String,
+    pub groups: Vec<WizardGroupView>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct WizardGroupView {
+    pub name: String,
+    pub kind: String,
+    pub options: Vec<WizardOptionView>,
+}
+
+#[derive(Clone, serde::Serialize)]
+pub struct WizardOptionView {
+    pub name: String,
+    pub description: String,
+    pub selected: bool,
+    pub enabled: bool,
+    pub kind: String,
+}
+
+impl Wizard {
+    pub fn view(&mut self) -> WizardStepView {
+        self.normalize();
+        let visible = self.visible_steps();
+        let ids: Vec<usize> = visible.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+        if self.at >= ids.len() && !ids.is_empty() { self.at = ids.len() - 1; }
+        let kinds = self.kinds();
+        let (step_name, groups) = if ids.is_empty() {
+            (String::new(), Vec::new())
+        } else {
+            let s = ids[self.at];
+            let mut groups = Vec::new();
+            for (g, group) in self.steps[s].groups.iter().enumerate() {
+                let mut options = Vec::new();
+                for (p, plug) in group.plugins.iter().enumerate() {
+                    let kind = kinds[s][g][p];
+                    let enabled = kind != Kind::NotUsable && !(kind == Kind::Required || group.kind == GroupKind::All);
+                    let selected = self.chosen[s][g][p] && kind != Kind::NotUsable;
+                    options.push(WizardOptionView { name: plug.name.clone(), description: plug.description.clone(), selected, enabled, kind: kind_label(kind).to_string() });
+                }
+                groups.push(WizardGroupView { name: group.name.clone(), kind: group_label(group.kind).to_string(), options });
+            }
+            (self.steps[s].name.clone(), groups)
+        };
+        let last = ids.is_empty() || self.at + 1 >= ids.len();
+        WizardStepView {
+            title: self.title.clone(),
+            step_index: if ids.is_empty() { 0 } else { self.at + 1 },
+            step_count: ids.len(),
+            step_name,
+            folder_name: self.folder_name.clone(),
+            can_back: self.at > 0,
+            can_next: !ids.is_empty() && !last,
+            can_install: last,
+            note: self.note.clone(),
+            groups,
+        }
+    }
+
+    pub fn set_folder_name(&mut self, name: &str) {
+        if clean_name(name).is_ok() { self.folder_name = name.to_string(); }
+    }
+
+    pub fn step_index(&self) -> usize { self.at }
+    pub fn set_step_index(&mut self, at: usize) { self.at = at; }
+
+    pub fn back_step(&mut self) { if self.at > 0 { self.at -= 1; self.error = None; } }
+
+    pub fn next_step(&mut self) -> Result<(), String> {
+        self.normalize();
+        let visible = self.visible_steps();
+        let ids: Vec<usize> = visible.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+        if ids.is_empty() || self.at + 1 >= ids.len() { return Ok(()); }
+        let s = ids[self.at];
+        let kinds = self.kinds();
+        for (g, group) in self.steps[s].groups.iter().enumerate() {
+            if let Some(e) = group_error(group, &self.chosen[s][g], &kinds[s][g]) { self.error = Some(e.clone()); return Err(e); }
+        }
+        self.error = None;
+        self.at += 1;
+        Ok(())
+    }
+
+    pub fn toggle_option(&mut self, group_index: usize, option_index: usize) -> Result<(), String> {
+        self.normalize();
+        let visible = self.visible_steps();
+        let ids: Vec<usize> = visible.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
+        if ids.is_empty() { return Err("No installer step is available.".into()); }
+        let s = ids[self.at.min(ids.len()-1)];
+        let kinds = self.kinds();
+        let Some(group) = self.steps[s].groups.get(group_index) else { return Err("Installer option group not found.".into()); };
+        let Some(_) = group.plugins.get(option_index) else { return Err("Installer option not found.".into()); };
+        let kind = kinds[s][group_index][option_index];
+        if kind == Kind::NotUsable || kind == Kind::Required || group.kind == GroupKind::All { return Ok(()); }
+        match group.kind {
+            GroupKind::ExactlyOne | GroupKind::AtMostOne => {
+                let already = self.chosen[s][group_index][option_index] && kind != Kind::NotUsable;
+                for (i, flag) in self.chosen[s][group_index].iter_mut().enumerate() {
+                    *flag = !already && i == option_index;
+                }
+                if group.kind == GroupKind::ExactlyOne && !self.chosen[s][group_index].iter().any(|v| *v) {
+                    if let Some(p) = default_pick(&group.plugins, &kinds[s][group_index]) { self.chosen[s][group_index][p] = true; }
+                }
+            }
+            _ => {
+                self.chosen[s][group_index][option_index] = !self.chosen[s][group_index][option_index];
+            }
+        }
+        self.normalize();
+        Ok(())
+    }
+}
+
 struct Step {
     name: String,
     visible: Option<Dep>,
@@ -382,9 +506,7 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
 }
 
 /// Installs an unpacked mod as `mods/<name>`. The copy is made in the staging folder first and
-/// renamed into place, so `mods/<name>` is never half made (#5396). The launcher always goes
-/// through [`replace_tree`]; the tests use this.
-#[cfg(test)]
+/// renamed into place, so `mods/<name>` is never half made (#5396).
 pub fn place_tree(mods: &Path, name: &str, from: &Path) -> Result<String, String> {
     place_staged(mods, name, Fill::Tree(from), None)
 }
@@ -881,7 +1003,7 @@ impl Wizard {
         self.normalize();
     }
 
-    fn needs_choice(&self) -> bool {
+    pub fn needs_choice(&self) -> bool {
         let visible = self.visible_steps();
         let kinds = self.kinds();
         for (s, step) in self.steps.iter().enumerate() {
@@ -901,6 +1023,7 @@ impl Wizard {
         false
     }
 
+    pub fn planned_items(&self) -> Vec<Item> { self.plan() }
     fn plan(&self) -> Vec<Item> {
         let visible = self.visible_steps();
         let kinds = self.kinds();
@@ -962,6 +1085,7 @@ impl Wizard {
         flags
     }
 
+    pub fn visible_step_indices(&self) -> Vec<usize> { self.visible_steps().iter().enumerate().filter(|(_,on)| **on).map(|(i,_)| i).collect() }
     fn visible_steps(&self) -> Vec<bool> {
         let flags = self.flags();
         self.steps.iter().map(|step| step.visible.as_ref().map(|d| d.holds(&flags, &self.facts)).unwrap_or(true)).collect()
@@ -993,6 +1117,7 @@ impl Wizard {
         self.steps.iter().map(|step| step.groups.iter().map(|group| group.plugins.iter().map(|plug| plug.typed.resolve(&flags, &self.facts)).collect()).collect()).collect()
     }
 
+    pub fn normalize_choices(&mut self) { self.normalize(); }
     fn normalize(&mut self) {
         for _ in 0..8 {
             let visible = self.visible_steps();
@@ -1095,6 +1220,7 @@ fn group_label(kind: GroupKind) -> &'static str {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn draw(ctx: &egui::Context, w: &mut Wizard) -> Option<Decision> {
     w.normalize();
     let visible = w.visible_steps();
@@ -1217,6 +1343,7 @@ pub fn draw(ctx: &egui::Context, w: &mut Wizard) -> Option<Decision> {
     decision
 }
 
+#[cfg(feature = "desktop")]
 fn option_body(ui: &mut egui::Ui, plug: &Plug) {
     if !plug.description.is_empty() {
         ui.label(RichText::new(&plug.description).small().color(ui.visuals().weak_text_color()));
@@ -1402,6 +1529,7 @@ impl Wizard {
     }
 
     /// Let the window free the installer's decoded pictures; call when the installer closes.
+    #[cfg(feature = "desktop")]
     pub fn forget_images(&self, ctx: &egui::Context) {
         let plugs = self.steps.iter().flat_map(|s| &s.groups).flat_map(|g| &g.plugins);
         for path in self.image.iter().chain(plugs.filter_map(|p| p.image.as_ref())) {
@@ -3740,6 +3868,7 @@ mod tests {
 
     /// LOSSYSTR-001: the window loads a picture from the exact path that was checked, never
     /// from an escaped name another file in the mod could carry.
+    #[cfg(feature = "desktop")]
     #[test]
     fn a_picture_is_loaded_from_the_path_that_was_checked() {
         let t = std::env::temp_dir().join(format!("nvf-fomod-picture-uri-{}", std::process::id()));

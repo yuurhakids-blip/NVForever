@@ -24,6 +24,12 @@ enum Request {
     ModFolder { name: String, change: PluginChange },
     ImportMod { path: PathBuf, name: Option<String>, #[serde(default)] replace: bool },
     RemoveMod { name: String },
+    FomodOption { session: String, group: usize, option: usize },
+    FomodNext { session: String },
+    FomodBack { session: String },
+    FomodInstall { session: String, #[serde(default)] replace: bool },
+    FomodCancel { session: String },
+    FomodChooseRoot { session: String, root: String, #[serde(default)] replace: bool },
     Plugin { name: String, change: PluginChange },
     SaveStart { fields: start::Fields },
     SetNews { enabled: bool },
@@ -219,13 +225,20 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
         }
         Request::ImportMod { path, name, replace } => {
             let game = ready();
-            let (imported_name, imported_plugins) = mods::import_mod(home, game.as_ref(), &ini, &path, name.as_deref(), replace)?;
-            let native = crate::mod_archive::native_plugin_files(&home.mods().join(&imported_name));
-            Ok(json!({
-                "name": imported_name,
-                "plugins": imported_plugins,
-                "nativePlugins": native,
-            }))
+            let result = mods::import_mod_smart(home, game.as_ref(), &ini, &path, name.as_deref(), replace)?;
+            Ok(serde_json::to_value(result).map_err(|e| e.to_string())?)
+        }
+        Request::FomodOption { session, group, option } => Ok(serde_json::to_value(mods::fomod_set_option(home, &session, group, option)?).map_err(|e| e.to_string())?),
+        Request::FomodNext { session } => Ok(serde_json::to_value(mods::fomod_next(home, &session)?).map_err(|e| e.to_string())?),
+        Request::FomodBack { session } => Ok(serde_json::to_value(mods::fomod_back(home, &session)?).map_err(|e| e.to_string())?),
+        Request::FomodInstall { session, replace } => {
+            let game = ready();
+            Ok(serde_json::to_value(mods::fomod_install(home, game.as_ref(), &ini, &session, replace)?).map_err(|e| e.to_string())?)
+        }
+        Request::FomodCancel { session } => { mods::fomod_cancel(home, &session)?; Ok(Value::Null) }
+        Request::FomodChooseRoot { session, root, replace } => {
+            let game = ready();
+            Ok(serde_json::to_value(mods::fomod_choose_root(home, game.as_ref(), &ini, &session, &root, replace)?).map_err(|e| e.to_string())?)
         }
         Request::RemoveMod { name } => {
             let game = ready();

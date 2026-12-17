@@ -232,6 +232,127 @@ final class MobileLauncher {
         }
         return object("import_mod", "path", path);
     }
+
+    String handleImportResult(org.json.JSONObject result, String fallbackName) throws IOException, JSONException {
+        String kind = result.optString("kind", "ready");
+        if ("wizard".equals(kind)) {
+            activity.runOnUiThread(() -> showFomodWizard(result));
+            return "FOMOD installer needs choices.";
+        }
+        if ("choose_root".equals(kind)) {
+            activity.runOnUiThread(() -> showFomodRootChoice(result));
+            return "Choose which mod folder to install.";
+        }
+        String modName = result.optString("name", fallbackName);
+        int pluginCount = result.optJSONArray("plugins") != null ? result.optJSONArray("plugins").length() : 0;
+        int nativeCount = result.optJSONArray("native_plugins") != null ? result.optJSONArray("native_plugins").length() : (result.optJSONArray("nativePlugins") != null ? result.optJSONArray("nativePlugins").length() : 0);
+        String note = pluginCount > 0
+                ? "Imported mod \"" + modName + "\" (" + pluginCount + " plugin" + (pluginCount == 1 ? "" : "s") + ")."
+                : "Imported mod \"" + modName + "\".";
+        if (nativeCount > 0) note += " Detected " + nativeCount + " native plugin file(s) (.dll/.so). Windows NVSE plugin DLLs are not executed on Android.";
+        activity.runOnUiThread(() -> { try { refresh(false, running, ""); page = Page.MODS; render(); } catch (Exception ignored) {} });
+        return note;
+    }
+
+    private void showFomodRootChoice(org.json.JSONObject result) {
+        try {
+            String session = result.getString("session");
+            org.json.JSONArray roots = result.optJSONArray("roots");
+            if (roots == null || roots.length() == 0) { message("This installer has no selectable mod folders."); return; }
+            String[] items = new String[roots.length()];
+            for (int i = 0; i < roots.length(); i++) items[i] = roots.getString(i);
+            new AlertDialog.Builder(activity)
+                .setTitle("Choose mod folder")
+                .setItems(items, (d, w) -> act(() -> {
+                    org.json.JSONObject r = object("fomod_choose_root", "session", session, "root", items[w], "replace", false);
+                    message(handleImportResult(r, items[w]));
+                }))
+                .setNegativeButton("Cancel", (d,w) -> act(() -> { try { send("fomod_cancel", "session", session); } catch (Exception ignored) {} }))
+                .show();
+        } catch (Exception e) { message(e.getMessage()); }
+    }
+
+    private AlertDialog activeDialog;
+    private void dismissDialogs() { if (activeDialog != null) { try { activeDialog.dismiss(); } catch (Exception ignored) {} activeDialog = null; } }
+
+    private LinearLayout dialogCard(String title) {
+        LinearLayout box = column(); space(box, 12, 10);
+        GradientDrawable fill = new GradientDrawable(); fill.setColor(card); fill.setCornerRadius(dp(10));
+        box.setBackground(fill);
+        if (!title.isEmpty()) add(box, label(title, 19, gold));
+        return box;
+    }
+
+    private void showFomodWizard(org.json.JSONObject result) {
+        try {
+            String session = result.getString("session");
+            org.json.JSONObject view = result.getJSONObject("view");
+            LinearLayout box = column();
+            box.setPadding(dp(8), dp(8), dp(8), dp(8));
+            add(box, label(view.optString("title", "FOMOD installer"), 18, text));
+            String stepName = view.optString("step_name", "");
+            int idx = view.optInt("step_index", 0); int count = view.optInt("step_count", 0);
+            add(box, label((count > 0 ? ("Step " + idx + "/" + count + (stepName.isEmpty()?"":" · "+stepName)) : "Installer options"), 14, weak));
+            String note = view.optString("note", ""); if (!note.isEmpty()) add(box, label(note, 13, weak));
+            org.json.JSONArray groups = view.optJSONArray("groups");
+            ScrollView inner = new ScrollView(activity);
+            LinearLayout list = column();
+            if (groups != null) {
+                for (int g = 0; g < groups.length(); g++) {
+                    org.json.JSONObject group = groups.getJSONObject(g);
+                    LinearLayout cardBox = dialogCard(group.optString("name", "Options"));
+                    add(cardBox, label(group.optString("kind", ""), 12, weak));
+                    org.json.JSONArray opts = group.optJSONArray("options");
+                    if (opts != null) {
+                        for (int o = 0; o < opts.length(); o++) {
+                            org.json.JSONObject opt = opts.getJSONObject(o);
+                            final int gg = g; final int oo = o;
+                            CheckBox cb = new CheckBox(activity);
+                            String n = opt.optString("name", "Option");
+                            String k = opt.optString("kind", "");
+                            cb.setText(n + (k.isEmpty() ? "" : " (" + k + ")"));
+                            cb.setTextColor(text); cb.setChecked(opt.optBoolean("selected", false));
+                            cb.setEnabled(opt.optBoolean("enabled", true) || opt.optBoolean("selected", false));
+                            cb.setOnClickListener(v -> act(() -> {
+                                org.json.JSONObject r = object("fomod_option", "session", session, "group", gg, "option", oo);
+                                dismissDialogs();
+                                if ("wizard".equals(r.optString("kind"))) showFomodWizard(r);
+                            }));
+                            add(cardBox, cb);
+                            String desc = opt.optString("description", "");
+                            if (!desc.isEmpty()) add(cardBox, label(desc, 12, weak));
+                        }
+                    }
+                    add(list, cardBox);
+                }
+            }
+            inner.addView(list);
+            box.addView(inner, new LinearLayout.LayoutParams(-1, dp(320)));
+            AlertDialog dlg = new AlertDialog.Builder(activity).setView(box)
+                .setNegativeButton("Cancel", (d,w) -> act(() -> { try { send("fomod_cancel", "session", session); } catch (Exception ignored) {} }))
+                .setNeutralButton("Back", null)
+                .setPositiveButton(view.optBoolean("can_install", true) ? "Install" : "Next", null)
+                .create();
+            activeDialog = dlg;
+            dlg.show();
+            Button back = dlg.getButton(AlertDialog.BUTTON_NEUTRAL);
+            back.setEnabled(view.optBoolean("can_back", false));
+            back.setOnClickListener(v -> act(() -> {
+                org.json.JSONObject r = object("fomod_back", "session", session);
+                dismissDialogs();
+                if ("wizard".equals(r.optString("kind"))) showFomodWizard(r);
+            }));
+            Button next = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+            final boolean canInstall = view.optBoolean("can_install", true);
+            next.setOnClickListener(v -> act(() -> {
+                String action = canInstall ? "fomod_install" : "fomod_next";
+                org.json.JSONObject r = object(action, "session", session, "replace", false);
+                dismissDialogs();
+                if ("wizard".equals(r.optString("kind"))) showFomodWizard(r);
+                else message(handleImportResult(r, "Mod"));
+            }));
+        } catch (Exception e) { message(e.getMessage()); }
+    }
     String startArgs(boolean resume) throws IOException, JSONException {
         JSONArray args = (JSONArray) send("start", "resume", resume);
         saveSettings();
@@ -911,7 +1032,7 @@ final class MobileLauncher {
             next.put("no_film", noFilm.isChecked()); send("save_start", "fields", next); message("New game start saved.");
         })));
         LinearLayout modFolders = card("Mod folders");
-        add(modFolders, label("Loaded top to bottom; later folders overwrite earlier ones. Turn folders on or off, import a folder/archive (.zip/.7z/.rar/.tar.gz), or remove an imported mod. NVSE/xNVSE/kNVSE script functions supported by this engine can work; Windows plugin DLLs (.dll) are detected but not executed on Android.", 14, weak));
+        add(modFolders, label("Loaded top to bottom; later folders overwrite earlier ones. Turn folders on or off, import a folder/archive (.zip/.7z/.rar/.tar.gz), follow FOMOD installers when present, or remove an imported mod. NVSE/xNVSE/kNVSE script functions supported by this engine can work; Windows plugin DLLs (.dll) are detected but not executed on Android.", 14, weak));
         LinearLayout importRow = row(); add(modFolders, importRow);
         addBar(importRow, tap("Import archive", true, editable(), activity::pickModArchive), true);
         addBar(importRow, tap("Import folder", false, editable(), activity::pickModFolder), true);

@@ -1,10 +1,12 @@
 //! Mobile mod-folder ordering, enabling/disabling, and archive/folder import helpers.
 
 use crate::mod_archive::{self, NoHooks, ReadFail};
+use crate::fomod;
 use fnv_install::{ini_get, mod_order::ModLine, plugins, EngineHome, GameInstall};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
 const STAGING: &str = ".nvf-installing";
@@ -659,4 +661,278 @@ pub(super) fn import_mod_with_hooks(
             Err(combined_err)
         }
     }
+}
+
+
+#[derive(serde::Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum FomodStepResult {
+    Ready { name: String, plugins: Vec<String>, native_plugins: Vec<String> },
+    Wizard { session: String, view: crate::fomod::WizardStepView },
+    ChooseRoot { session: String, name: String, roots: Vec<String> },
+    Error { message: String },
+}
+
+enum FomodSession {
+    Wizard { wizard: fomod::Wizard, source: PathBuf },
+    ChooseRoot { name: String, roots: Vec<PathBuf>, temp: Option<PathBuf>, source: PathBuf },
+}
+
+fn fomod_sessions() -> &'static Mutex<HashMap<String, FomodSession>> {
+    static S: OnceLock<Mutex<HashMap<String, FomodSession>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn new_session_id() -> String {
+    format!("fomod-{}-{}", std::process::id(), STAGE_SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+fn facts_for_home(home: &EngineHome, _game: Option<&GameInstall>, ini: &str) -> fomod::FactsInput {
+    let mut present = HashSet::new();
+    let mut active = HashSet::new();
+    let mut paths = HashSet::new();
+    if let Some(game) = crate::launch::game_from_ini(ini) {
+        let list = plugins::PluginList::parse(&std::fs::read_to_string(home.plugins_file()).unwrap_or_default());
+        for p in list.entries.iter() { present.insert(p.name.clone()); if p.active { active.insert(p.name.clone()); } }
+        if let Ok(rd) = std::fs::read_dir(&game.data) {
+            for e in rd.flatten() { if let Some(n)=e.file_name().to_str() { present.insert(n.to_string()); } }
+        }
+    }
+    let mods_dir = home.mods();
+    if let Ok(rd) = std::fs::read_dir(&mods_dir) {
+        for e in rd.flatten() {
+            let p=e.path();
+            if p.is_dir() {
+                for (name, _) in plugins::plugins_in_tree(&p) { present.insert(name); }
+            }
+        }
+    }
+    // collect loose file paths from enabled mod layers
+    for layer in enabled_mod_layers(home, ini) { collect_rel_paths(&layer, &layer, &mut paths, 0); }
+    fomod::FactsInput { active, present, paths }
+}
+
+fn collect_rel_paths(base: &Path, dir: &Path, out: &mut HashSet<String>, depth: u8) {
+    if depth > 6 { return; }
+    let Ok(rd) = std::fs::read_dir(dir) else { return; };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_symlink() { continue; }
+        let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue; };
+        if name.starts_with('.') { continue; }
+        if p.is_dir() { collect_rel_paths(base, &p, out, depth+1); }
+        else if p.is_file() {
+            if let Ok(rel) = p.strip_prefix(base) { out.insert(rel.to_string_lossy().replace('\\', "/").to_ascii_lowercase()); }
+            out.insert(name.to_ascii_lowercase());
+        }
+    }
+}
+
+fn finalize_staged_plan(home: &EngineHome, game: Option<&GameInstall>, ini: &str, plan: fomod::Plan, replace: bool) -> Result<(String, Vec<String>), String> {
+    let mod_name = mod_archive::clean_name(&plan.name)?;
+    let mods_dir = home.mods();
+    std::fs::create_dir_all(&mods_dir).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
+    let dest = mods_dir.join(&mod_name);
+    fnv_install::guard_write(&dest, game).map_err(|e| e.to_string())?;
+    let recycle = mods_dir.join(STAGING).join("recycle");
+    if dest.exists() {
+        if !replace { return Err(format!("A mod folder named '{mod_name}' already exists.")); }
+        std::fs::create_dir_all(&recycle).map_err(|e| format!("{}: {e}", recycle.display()))?;
+        let _ = fomod::replace_plan(&mods_dir, &plan, &recycle)?;
+    } else {
+        let _ = fomod::place_plan(&mods_dir, &plan)?;
+    }
+    let mut rows = load_mod_rows(home, ini);
+    if let Some(existing_row) = rows.iter_mut().find(|r| !r.separator && r.name.eq_ignore_ascii_case(&mod_name)) {
+        existing_row.name = mod_name.clone(); existing_row.on = true;
+    } else { rows.push(ModLine::module(mod_name.clone(), true)); }
+    write_mod_order(home, game, &rows)?;
+    if let Some(g) = game { plugins::sync(home, g).map_err(|e| e.to_string())?; }
+    let added = activate_folder_plugins(home, game, &mod_name)?;
+    Ok((mod_name, added))
+}
+
+fn finalize_staged_tree(home: &EngineHome, game: Option<&GameInstall>, ini: &str, name: &str, from: &Path, replace: bool) -> Result<(String, Vec<String>), String> {
+    let mod_name = mod_archive::clean_name(name)?;
+    let mods_dir = home.mods();
+    std::fs::create_dir_all(&mods_dir).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
+    let dest = mods_dir.join(&mod_name);
+    fnv_install::guard_write(&dest, game).map_err(|e| e.to_string())?;
+    let recycle = mods_dir.join(STAGING).join("recycle");
+    if dest.exists() {
+        if !replace { return Err(format!("A mod folder named '{mod_name}' already exists.")); }
+        std::fs::create_dir_all(&recycle).map_err(|e| format!("{}: {e}", recycle.display()))?;
+        let _ = fomod::replace_tree(&mods_dir, &mod_name, from, &recycle)?;
+    } else {
+        let _ = fomod::place_tree(&mods_dir, &mod_name, from)?;
+    }
+    let mut rows = load_mod_rows(home, ini);
+    if let Some(existing_row) = rows.iter_mut().find(|r| !r.separator && r.name.eq_ignore_ascii_case(&mod_name)) {
+        existing_row.name = mod_name.clone(); existing_row.on = true;
+    } else { rows.push(ModLine::module(mod_name.clone(), true)); }
+    write_mod_order(home, game, &rows)?;
+    if let Some(g) = game { plugins::sync(home, g).map_err(|e| e.to_string())?; }
+    let added = activate_folder_plugins(home, game, &mod_name)?;
+    Ok((mod_name, added))
+}
+
+pub(super) fn import_mod_smart(home: &EngineHome, game: Option<&GameInstall>, ini: &str, src: &Path, explicit_name: Option<&str>, replace: bool) -> Result<FomodStepResult, String> {
+    let facts = facts_for_home(home, game, ini);
+    // FOMOD choices can outlive the SAF staging folder, so keep a private copy for the session.
+    let session = new_session_id();
+    let source_dir = home.mods().join(STAGING).join("fomod-sessions").join(&session);
+    let source = source_dir.join("source");
+    let mut staged = match fomod::stage(src, facts) {
+        Ok(s) => s,
+        Err(e) => {
+            let (name, plugins_added) = import_mod(home, game, ini, src, explicit_name, replace)?;
+            let native = crate::mod_archive::native_plugin_files(&home.mods().join(&name));
+            let _ = e;
+            return Ok(FomodStepResult::Ready { name, plugins: plugins_added, native_plugins: native });
+        }
+    };
+    match staged {
+        fomod::Staged::Plan(plan) => {
+            let (name, plugins_added) = finalize_staged_plan(home, game, ini, plan, replace)?;
+            let native = crate::mod_archive::native_plugin_files(&home.mods().join(&name));
+            Ok(FomodStepResult::Ready { name, plugins: plugins_added, native_plugins: native })
+        }
+        fomod::Staged::Tree { name, from, temp } => {
+            let (name, plugins_added) = finalize_staged_tree(home, game, ini, &name, &from, replace)?;
+            if let Some(t) = temp { let _ = std::fs::remove_dir_all(t); }
+            let native = crate::mod_archive::native_plugin_files(&home.mods().join(&name));
+            Ok(FomodStepResult::Ready { name, plugins: plugins_added, native_plugins: native })
+        }
+        fomod::Staged::Wizard(mut wizard) => {
+            std::fs::create_dir_all(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+            if src.is_dir() {
+                copy_dir_safe(src, &source)?;
+            } else if let Some(t) = wizard.temp_path() {
+                copy_dir_safe(&t, &source)?;
+                let _ = std::fs::remove_dir_all(t);
+            } else {
+                let _ = std::fs::remove_dir_all(&source_dir);
+                return Err("The FOMOD installer could not be kept open.".into());
+            }
+            let wizard = match fomod::stage(&source, facts_for_home(home, game, ini)) {
+                Ok(fomod::Staged::Wizard(w)) => w,
+                _ => { let _ = std::fs::remove_dir_all(&source_dir); return Err("The FOMOD installer could not be reopened.".into()); }
+            };
+            let view = wizard.view();
+            fomod_sessions().lock().unwrap().insert(session.clone(), FomodSession::Wizard { wizard, source: source_dir });
+            Ok(FomodStepResult::Wizard { session, view })
+        }
+        fomod::Staged::ChooseRoot { name, roots, temp } => {
+            std::fs::create_dir_all(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+            if src.is_dir() {
+                copy_dir_safe(src, &source)?;
+            } else if let Some(t) = temp.as_ref() {
+                copy_dir_safe(t, &source)?;
+                let _ = std::fs::remove_dir_all(t);
+            } else {
+                let _ = std::fs::remove_dir_all(&source_dir);
+                return Err("The FOMOD installer could not be kept open.".into());
+            }
+            let staged_again = fomod::stage(&source, facts_for_home(home, game, ini));
+            let (roots, temp) = match staged_again {
+                Ok(fomod::Staged::ChooseRoot { roots, temp, .. }) => (roots, temp),
+                _ => { let _ = std::fs::remove_dir_all(&source_dir); return Err("The FOMOD installer could not be reopened.".into()); }
+            };
+            let roots_s: Vec<String> = roots.iter().map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("mod").to_string()).collect();
+            fomod_sessions().lock().unwrap().insert(session.clone(), FomodSession::ChooseRoot { name: name.clone(), roots, temp, source: source_dir });
+            Ok(FomodStepResult::ChooseRoot { session, name, roots: roots_s })
+        }
+    }
+}
+
+pub(super) fn fomod_set_option(_home: &EngineHome, session: &str, group: usize, option: usize) -> Result<FomodStepResult, String> {
+    let mut sessions = fomod_sessions().lock().unwrap();
+    let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
+    match sess {
+        FomodSession::Wizard { wizard } => { wizard.toggle_option(group, option)?; let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
+        _ => Err("This FOMOD session has no options.".into()),
+    }
+}
+pub(super) fn fomod_next(_home: &EngineHome, session: &str) -> Result<FomodStepResult, String> {
+    let mut sessions = fomod_sessions().lock().unwrap();
+    let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
+    match sess {
+        FomodSession::Wizard { wizard } => { wizard.next_step()?; let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
+        _ => Err("This FOMOD session has no steps.".into()),
+    }
+}
+pub(super) fn fomod_back(_home: &EngineHome, session: &str) -> Result<FomodStepResult, String> {
+    let mut sessions = fomod_sessions().lock().unwrap();
+    let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
+    match sess {
+        FomodSession::Wizard { wizard } => { wizard.back_step(); let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
+        _ => Err("This FOMOD session has no steps.".into()),
+    }
+}
+pub(super) fn fomod_cancel(_home: &EngineHome, session: &str) -> Result<(), String> {
+    let mut sessions = fomod_sessions().lock().unwrap();
+    if let Some(sess) = sessions.remove(session) {
+        match sess {
+            FomodSession::Wizard { wizard, source } => { let _ = wizard.temp_path().as_ref().map(|p| std::fs::remove_dir_all(p)); let _ = std::fs::remove_dir_all(source); }
+            FomodSession::ChooseRoot { temp, source, .. } => { if let Some(p) = temp { let _ = std::fs::remove_dir_all(p); } let _ = std::fs::remove_dir_all(source); }
+        }
+    }
+    Ok(())
+}
+pub(super) fn fomod_install(home: &EngineHome, game: Option<&GameInstall>, ini: &str, session: &str, replace: bool) -> Result<FomodStepResult, String> {
+    let (plan, session_source) = {
+        let mut sessions = fomod_sessions().lock().unwrap();
+        let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
+        match sess {
+            FomodSession::Wizard { wizard, source } => {
+                let plan = wizard.take_plan()?;
+                if let Some(temp) = wizard.temp_path() { let _ = std::fs::remove_dir_all(temp); }
+                (plan, Some(source.clone()))
+            }
+            _ => return Err("This FOMOD session is not a wizard.".into()),
+        }
+    };
+    fomod_sessions().lock().unwrap().remove(session);
+    let (name, plugins_added) = finalize_staged_plan(home, game, ini, plan, replace)?;
+    if let Some(source) = session_source { let _ = std::fs::remove_dir_all(source); }
+    let native = crate::mod_archive::native_plugin_files(&home.mods().join(&name));
+    Ok(FomodStepResult::Ready { name, plugins: plugins_added, native_plugins: native })
+}
+pub(super) fn fomod_choose_root(home: &EngineHome, game: Option<&GameInstall>, ini: &str, session: &str, root_name: &str, replace: bool) -> Result<FomodStepResult, String> {
+    let mut sessions = fomod_sessions().lock().unwrap();
+    let Some(sess) = sessions.remove(session) else { return Err("FOMOD session not found.".into()); };
+    match sess {
+        FomodSession::ChooseRoot { roots, temp, source, .. } => {
+            let Some(root) = roots.into_iter().find(|p| p.file_name().and_then(|n| n.to_str()).map(|n| n.eq_ignore_ascii_case(root_name)).unwrap_or(false)) else {
+                return Err("Selected mod option was not found.".into());
+            };
+            let name = root.file_name().and_then(|n| n.to_str()).unwrap_or(root_name);
+            let (name, plugins_added) = finalize_staged_tree(home, game, ini, name, &root, replace)?;
+            if let Some(p) = temp { let _ = std::fs::remove_dir_all(p); }
+            let _ = std::fs::remove_dir_all(source);
+            let native = crate::mod_archive::native_plugin_files(&home.mods().join(&name));
+            Ok(FomodStepResult::Ready { name, plugins: plugins_added, native_plugins: native })
+        }
+        other => { sessions.insert(session.to_string(), other); Err("This FOMOD session has no root choice.".into()) }
+    }
+}
+
+pub(super) fn remove_mod(home: &EngineHome, game: Option<&GameInstall>, ini: &str, name: &str) -> Result<(), String> {
+    let mut rows = load_mod_rows(home, ini);
+    let Some(i) = rows.iter().position(|r| !r.separator && r.name.eq_ignore_ascii_case(name)) else {
+        return Err("The mod folder list has changed.".into());
+    };
+    let folder_name = rows.remove(i).name;
+    write_mod_order(home, game, &rows)?;
+    let dest = home.mods().join(&folder_name);
+    fnv_install::guard_write(&dest, game).map_err(|e| e.to_string())?;
+    if dest.exists() {
+        if dest.is_symlink() { return Err("Symbolic links cannot be removed as mods.".into()); }
+        std::fs::remove_dir_all(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    }
+    if let Some(g) = game {
+        plugins::sync(home, g).map_err(|e| e.to_string())?;
+    }
+    deactivate_disabled_folder_plugins(home, game, &rows)?;
+    Ok(())
 }
