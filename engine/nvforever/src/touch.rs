@@ -469,6 +469,14 @@ const BUTTONS: &[ButtonSpec] = &[
         key: None,
         playing: true,
     },
+    ButtonSpec {
+        text: "Toggle View",
+        x: 0.52,
+        y: 0.03,
+        control: Some(Control::TogglePov),
+        key: None,
+        playing: true,
+    },
 ];
 /// Record only real hardware events, before Bevy consumes them. Touch never injects
 /// fake release messages into this stream; raw typing and rebinding stay physical.
@@ -1365,7 +1373,13 @@ fn labels(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                 TouchVisual::Button(i),
             ))
             .with_children(|p| {
-                let semantic = if i == gyro::BUTTON { icons::semantic_index("gyro") } else { Some(i) };
+                let semantic = if i == gyro::BUTTON {
+                    icons::semantic_index("gyro")
+                } else if b.control == Some(Control::TogglePov) {
+                    None
+                } else {
+                    Some(i)
+                };
                 if let Some(index) = semantic {
                     p.spawn((
                         ImageNode::default(), icons::TouchIcon(index), TouchVisual::Glyph,
@@ -1377,7 +1391,8 @@ fn labels(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
                     p.spawn((ImageNode::new(images.add(Image::transparent())), TouchVisual::Glyph,
                         Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
                         Pickable::IGNORE)).with_children(|glyph| {
-                            glyph.spawn((Text::new("GYR"), TextFont { font_size: FontSize::Px(14.0), ..default() },
+                            let label = if b.control == Some(Control::TogglePov) { "POV" } else { "GYR" };
+                            glyph.spawn((Text::new(label), TextFont { font_size: FontSize::Px(14.0), ..default() },
                                 TextColor(Color::WHITE), gyro::Fallback, Pickable::IGNORE));
                         });
                 }
@@ -2069,6 +2084,30 @@ mod tests {
         button_touch(app, window, id, TouchPhase::Started, control);
         button_touch(app, window, id, TouchPhase::Ended, control);
         app.update();
+    }
+    #[test]
+    fn toggle_view_touch_button_uses_the_existing_f_binding() {
+        let (mut app, window) = controls_scene();
+        let index = BUTTONS
+            .iter()
+            .position(|button| button.control == Some(Control::TogglePov))
+            .expect("Toggle View is part of the touch layout");
+        assert_eq!(BUTTONS[index].text, "Toggle View");
+        assert_eq!(
+            app.world().resource::<Bindings>().get(Control::TogglePov).key,
+            Some(KeyCode::KeyF)
+        );
+
+        app.world_mut()
+            .resource_mut::<NextState<nvf_play::PlayState>>()
+            .set(nvf_play::PlayState::Playing);
+        app.update();
+        button_touch(&mut app, window, 701, TouchPhase::Started, Control::TogglePov);
+        app.update();
+        assert!(app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyF));
+        button_touch(&mut app, window, 701, TouchPhase::Ended, Control::TogglePov);
+        app.update();
+        assert!(!app.world().resource::<ButtonInput<KeyCode>>().pressed(KeyCode::KeyF));
     }
     fn raw_key(app: &mut App, window: Entity, key: KeyCode, state: ButtonState) {
         app.world_mut().write_message(KeyboardInput {

@@ -64,13 +64,18 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
             Err(e) => return Err(e.to_string()),
         }
     };
-    // Ensure mobile-friendly performance defaults exist without overwriting user choices.
+    // Seed Android's canonical renderer settings as well as the mobile aliases. Existing
+    // values always win, so upgrades keep the player's graphics choices.
     if !matches!(&req, Request::Countdown { .. } | Request::ValidateImport { .. }) {
         let mut text = ini.clone();
         let mut changed = false;
         for (section, key, value) in [
-            ("Settings", "mobile-performance", "Balanced"),
-            ("Settings", "mobile-resolution", "67% (FSR)"),
+            ("Settings", "upscaler", "FSR 3.1"),
+            ("Settings", "upscaler-quality", "Performance"),
+            ("Settings", "frame-cap", "0.20"),
+            ("Settings", "shadow-filter", "Fast"),
+            ("Settings", "mobile-performance", "Battery"),
+            ("Settings", "mobile-resolution", "50% (FSR)"),
             ("Settings", "mobile-fps", "30"),
         ] {
             if ini_get(&text, section, key).is_none() {
@@ -79,7 +84,7 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
             }
         }
         if changed {
-            let _ = launch::write_ini(home, false, |_| text.clone());
+            launch::write_ini(home, false, |_| text.clone())?;
         }
     }
     let ready = || launch::game_from_ini(&ini).filter(|game| game.missing_files().is_empty());

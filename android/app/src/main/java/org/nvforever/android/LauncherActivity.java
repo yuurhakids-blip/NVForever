@@ -66,6 +66,13 @@ public final class LauncherActivity extends Activity {
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), PICK_MOD_FOLDER);
     }
+    void openDeveloperOptions() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        } catch (android.content.ActivityNotFoundException e) {
+            if (launcher != null) launcher.message("Android Developer options are not available on this device.");
+        }
+    }
     boolean runningGame() {
         android.app.ActivityManager manager = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
         var processes = manager.getRunningAppProcesses();

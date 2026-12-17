@@ -1176,6 +1176,25 @@ mod tests {
         assert!(Config::decode(&json!({"version":99})).is_err());
     }
     #[test]
+    fn older_layouts_gain_an_editable_toggle_view_button() {
+        let config = Config::default();
+        let index = BUTTONS
+            .iter()
+            .position(|button| button.control == Some(nvf_play::bindings::Control::TogglePov))
+            .unwrap();
+        assert_eq!(BUTTONS[index].text, "Toggle View");
+        assert!(config.buttons[index].visible);
+
+        let mut old = config.encode();
+        old["buttons"].as_object_mut().unwrap().remove("Toggle View");
+        let mut loaded = Config::decode(&old).unwrap();
+        loaded.buttons[index].center = Vec2::new(0.42, 0.31);
+        assert_eq!(
+            Config::decode(&loaded.encode()).unwrap().buttons[index].center,
+            Vec2::new(0.42, 0.31)
+        );
+    }
+    #[test]
     fn saving_twice_replaces_only_the_owned_settings_file() {
         let root = std::env::temp_dir().join(format!("nvf-touch-layout-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();

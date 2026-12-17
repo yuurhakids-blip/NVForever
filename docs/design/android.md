@@ -10,7 +10,10 @@ Android loads a `cdylib` through NativeActivity and Bevy's `#[bevy_main]` entry 
 The tiny `nvf-android` package supplies that entry; `nvforever` is a shared Rust library
 with its ordinary desktop binary. Desktop builds do not produce an Android shared library.
 
-[design] The initial package targets ARM64, Android 10/API 29 or later, and Vulkan 1.1.
+[design] The initial package targets ARM64, Android 10/API 29 or later, and Vulkan 1.0.
+The launcher reports the Vulkan driver's published identity when the driver exposes
+`VK_KHR_driver_properties`; Android owns driver selection and NVForever cannot install
+or replace a system driver.
 This is a build target, not a supported-device or frame-rate guarantee. Android UI uses
 the device's display density; the desktop's fixed screenshot scale is retained on desktop. It starts with
 MSAA off and the existing vanilla graphics preset. APKs ship code, the project's runtime

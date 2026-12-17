@@ -33,6 +33,37 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn first_run_seeds_mobile_performance_without_overwriting_existing_graphics_choices() {
+    let fixture = Fixture::new();
+    fixture.call(json!({"action": "state"}));
+    let config = fixture.home().join(fnv_install::CONFIG_FILE);
+    let defaults = fs::read_to_string(&config).unwrap();
+    for (key, value) in [
+        ("upscaler", "FSR 3.1"),
+        ("upscaler-quality", "Performance"),
+        ("frame-cap", "0.20"),
+        ("shadow-filter", "Fast"),
+        ("mobile-performance", "Battery"),
+        ("mobile-resolution", "50% (FSR)"),
+        ("mobile-fps", "30"),
+    ] {
+        assert_eq!(ini_get(&defaults, "Settings", key).as_deref(), Some(value), "{key}");
+    }
+
+    fixture.ini("[Settings]\nupscaler=Off\nupscaler-quality=Balanced\nframe-cap=0.60\nshadow-filter=Smooth\n");
+    fixture.call(json!({"action": "state"}));
+    let saved = fs::read_to_string(config).unwrap();
+    for (key, value) in [
+        ("upscaler", "Off"),
+        ("upscaler-quality", "Balanced"),
+        ("frame-cap", "0.60"),
+        ("shadow-filter", "Smooth"),
+    ] {
+        assert_eq!(ini_get(&saved, "Settings", key).as_deref(), Some(value), "{key}");
+    }
+}
+
+#[test]
 fn play_and_continue_recheck_the_import_and_continue_selects_the_newest_save() {
     let fixture = Fixture::new();
     let start = |resume| fixture.call(json!({"action": "start", "resume": resume}));

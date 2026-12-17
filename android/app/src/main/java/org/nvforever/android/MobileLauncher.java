@@ -50,9 +50,10 @@ import org.json.JSONObject;
 final class MobileLauncher {
     static { System.loadLibrary("nvf_android"); }
     private static native String request(String home, String payload) throws IOException;
+    private static native String vulkanDriverInfo() throws IOException;
 
     private enum Page {
-        HOME("Home"), SETTINGS("Settings"), MODS("Mods"), GAME("Game folder");
+        HOME("Home"), GRAPHICS("Graphics"), SETTINGS("Settings"), MODS("Mods"), GAME("Game folder");
         final String label;
         Page(String label) { this.label = label; }
     }
@@ -66,9 +67,10 @@ final class MobileLauncher {
     private JSONObject state, news, updateInfo;
     private Page page;
     private String tab = "Gameplay";
+    private String driverInfo = "Checking the system Vulkan driver…";
     private String message = "";
     private String updateProgress = "";
-    private boolean busy, running, newsFetching, resumed;
+    private boolean busy, running, newsFetching, resumed, driverProbeRunning;
     private boolean updateChecked, updateChecking, updatePrompted, updateDownloading;
     private final AtomicBoolean updateCancel = new AtomicBoolean(false);
     private volatile HttpsURLConnection activeDownload;
@@ -100,12 +102,21 @@ final class MobileLauncher {
         icon.setImageResource(R.mipmap.ic_launcher);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setContentDescription("NVForever");
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        icon.setBackground(shape(panel, gold, 14));
+        icon.setClipToOutline(true);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(42), dp(42));
         iconLp.rightMargin = dp(10);
         header.addView(icon, iconLp);
+        LinearLayout brand = column();
+        brand.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = label("NVForever", 22, gold); title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setSingleLine(true); title.setEllipsize(TextUtils.TruncateAt.END);
-        header.addView(title, new LinearLayout.LayoutParams(0, dp(44), 1)); title.setGravity(Gravity.CENTER_VERTICAL);
+        brand.addView(title);
+        TextView subtitle = label("ANDROID EDITION", 10, weak);
+        subtitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        subtitle.setLetterSpacing(0.12f);
+        brand.addView(subtitle);
+        header.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
         countdownBadge = column();
         countdownBadge.setGravity(Gravity.END);
         countdownBadge.setVisibility(View.GONE);
@@ -150,9 +161,11 @@ final class MobileLauncher {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         status = label("", 14, weak); space(status, 12, 4); root.addView(status);
         status.setMaxLines(3);
+        status.setBackground(shape(panel, gold, 12));
         actions = row(); actions.setBackgroundColor(panel); space(actions, 8, 2); root.addView(actions);
         activity.setContentView(root); root.requestApplyInsets();
         render();
+        probeVulkanDriver();
     }
 
     private static int color(JSONObject colors, String key) throws JSONException { return (int) colors.getLong(key); }
@@ -173,12 +186,21 @@ final class MobileLauncher {
     private Button tap(String value, boolean primary, boolean enabled, Runnable click) {
         Button view = new Button(activity);
         view.setAllCaps(false); view.setText(value); view.setTextSize(15);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         view.setMinimumHeight(dp(48)); view.setMinHeight(dp(48)); view.setMinimumWidth(dp(48)); space(view, 12, 4);
         view.setTextColor(primary && enabled ? onGold : enabled ? text : weak);
-        GradientDrawable fill = new GradientDrawable(); fill.setColor(primary && enabled ? gold : button); fill.setCornerRadius(dp(8));
+        GradientDrawable fill = new GradientDrawable(); fill.setColor(primary && enabled ? gold : button); fill.setCornerRadius(dp(14));
+        if (!primary) fill.setStroke(Math.max(1, dp(1)), (gold & 0x00FFFFFF) | 0x24000000);
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff), fill, null));
         view.setEnabled(enabled); view.setOnClickListener(v -> click.run());
         return view;
+    }
+    private GradientDrawable shape(int color, int accent, int radius) {
+        GradientDrawable fill = new GradientDrawable();
+        fill.setColor(color);
+        fill.setCornerRadius(dp(radius));
+        fill.setStroke(Math.max(1, dp(1)), (accent & 0x00FFFFFF) | 0x24000000);
+        return fill;
     }
     private void add(LinearLayout parent, View view) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -190,9 +212,14 @@ final class MobileLauncher {
     }
     private LinearLayout card(String title) {
         LinearLayout box = column(); space(box, 12, 10);
-        GradientDrawable fill = new GradientDrawable(); fill.setColor(card); fill.setCornerRadius(dp(10));
-        box.setBackground(fill); add(content, box);
-        if (!title.isEmpty()) add(box, label(title, 19, gold));
+        box.setBackground(shape(card, gold, 16));
+        box.setElevation(dp(2));
+        add(content, box);
+        if (!title.isEmpty()) {
+            TextView heading = label(title, 19, gold);
+            heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            add(box, heading);
+        }
         return box;
     }
 
@@ -401,6 +428,7 @@ final class MobileLauncher {
         try {
             switch (page) {
                 case HOME -> homePage();
+                case GRAPHICS -> graphicsPage();
                 case SETTINGS -> settingsPage();
                 case MODS -> modsPage();
                 case GAME -> gamePage();
@@ -468,6 +496,14 @@ final class MobileLauncher {
     }
 
     private void homePage() throws JSONException {
+        LinearLayout dashboard = card(state.isNull("folder") ? "Get started" : "Your game is ready");
+        add(dashboard, label(state.isNull("folder")
+            ? "Import your own game files to enable Play."
+            : "Your imported game is ready. Start a new game or continue from the last save.",
+            15, text));
+        add(dashboard, tap("Graphics & driver", false, true, () -> {
+            page = Page.GRAPHICS; scroll.scrollTo(0, 0); render();
+        }));
         LinearLayout about = card("NVForever for Android");
         add(about, label("Experimental build (" + activity.installedVersion() + ") · play with touch, a controller, or a keyboard and mouse.", 15, weak));
         if (state.isNull("folder")) add(about, tap("Set up a game folder", true, true, () -> showGameFolder("Import a complete game folder to enable Play.")));
@@ -518,6 +554,48 @@ final class MobileLauncher {
             addMarkdown(box, post.getString("body"), 700);
             if (!post.isNull("url")) add(box, tap("Open in browser", false, true, () -> openLink(post.optString("url"))));
         }
+    }
+
+    private void graphicsPage() {
+        LinearLayout detected = card("Detected Vulkan GPU");
+        add(detected, label("Read from Android's Vulkan loader; the game uses the same system driver.", 14, weak));
+        add(detected, label(driverInfo, 16, text));
+        add(detected, tap(driverProbeRunning ? "Checking driver…" : "Refresh driver info",
+            false, !driverProbeRunning && !busy, this::probeVulkanDriver));
+
+        LinearLayout turnip = card("Turnip driver");
+        add(turnip, label("Android owns the active graphics driver. NVForever cannot install or replace Turnip from an ordinary app. If your firmware offers per-app game drivers, select one in Developer options; installing a system driver requires device-specific firmware or root.", 15, weak));
+        add(turnip, tap("Open Android Developer options", true, !busy, activity::openDeveloperOptions));
+        add(turnip, tap("Open mobile graphics settings", false, true, () -> {
+            page = Page.SETTINGS;
+            tab = "Mobile";
+            scroll.scrollTo(0, 0);
+            render();
+        }));
+
+        LinearLayout performance = card("Performance");
+        add(performance, label("Battery targets 30 FPS with 50% FSR resolution and fast shadows. Balanced targets 60 FPS. Lower render scales are available in Mobile settings; actual frame rate depends on the device, scene and thermal limits.", 15, weak));
+    }
+
+    private void probeVulkanDriver() {
+        if (driverProbeRunning) return;
+        driverProbeRunning = true;
+        driverInfo = "Checking the system Vulkan driver…";
+        if (page == Page.GRAPHICS) render();
+        new Thread(() -> {
+            String result;
+            try {
+                result = vulkanDriverInfo();
+            } catch (IOException e) {
+                result = "Could not query Vulkan: " + e.getMessage();
+            }
+            String info = result;
+            activity.runOnUiThread(() -> {
+                driverProbeRunning = false;
+                driverInfo = info;
+                if (!activity.isDestroyed() && page == Page.GRAPHICS) renderHere();
+            });
+        }, "nvf-vulkan-driver-probe").start();
     }
 
     private void addMarkdown(LinearLayout box, String markdown, int previewLimit) {

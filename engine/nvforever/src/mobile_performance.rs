@@ -30,13 +30,15 @@ enum Rendering {
     Quality,
     Balanced,
     Performance,
+    UltraPerformance,
 }
 impl Rendering {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Native,
         Self::Quality,
         Self::Balanced,
         Self::Performance,
+        Self::UltraPerformance,
     ];
     fn name(self) -> &'static str {
         match self {
@@ -44,6 +46,7 @@ impl Rendering {
             Self::Quality => "67% (FSR)",
             Self::Balanced => "59% (FSR)",
             Self::Performance => "50% (FSR)",
+            Self::UltraPerformance => "33% (FSR)",
         }
     }
     fn named(name: &str) -> Option<Self> {
@@ -57,6 +60,7 @@ impl Rendering {
             Self::Quality => UpscalerChoice::Fsr(UpscaleQuality::Quality),
             Self::Balanced => UpscalerChoice::Fsr(UpscaleQuality::Balanced),
             Self::Performance => UpscalerChoice::Fsr(UpscaleQuality::Performance),
+            Self::UltraPerformance => UpscalerChoice::Fsr(UpscaleQuality::UltraPerformance),
         }
     }
     fn from_request(request: UpscalerChoice) -> Option<Self> {
@@ -311,7 +315,7 @@ pub fn register(app: &mut App) {
         setting(
             PRESET_KEY,
             "Mobile preset",
-            "Battery: 30 FPS, 50% world, Fast shadows. Balanced: 60 FPS, 67% world. Quality: 60 FPS, native. Balanced and Quality use Smooth shadows. Reduced resolutions require FSR.",
+            "Battery: 30 FPS, 50%, Fast shadows. Balanced: 60 FPS, 67%; Quality: 60 FPS, native. Lower resolutions need FSR. Android supplies Vulkan drivers; Turnip must be installed system-wide.",
         ),
         ChoiceList {
             names: |w| {
@@ -335,7 +339,7 @@ pub fn register(app: &mut App) {
         setting(
             RESOLUTION_KEY,
             "Mobile world resolution",
-            "World width and height as a percentage of the display. Smaller choices use FSR and need renderer support. Native uses full resolution. Menus keep the display's resolution.",
+            "World width and height as a percentage of the display. 33% to 67% use FSR and need renderer support. Native uses full resolution. Menus keep the display's resolution.",
         ),
         ChoiceList {
             names: |w| {
@@ -692,6 +696,11 @@ mod tests {
         assert_eq!(preset_chosen(app.world()), "Balanced");
         assert!(pick(&mut app, RESOLUTION_KEY, "59% (FSR)"));
         assert_eq!(preset_chosen(app.world()), CUSTOM);
+        assert!(pick(&mut app, RESOLUTION_KEY, "33% (FSR)"));
+        assert_eq!(
+            app.world().resource::<Graphics>().upscaler,
+            UpscalerChoice::Fsr(UpscaleQuality::UltraPerformance)
+        );
         assert!(pick(&mut app, PRESET_KEY, "Quality"));
         assert_eq!(
             app.world().resource::<Graphics>().upscaler,
@@ -712,6 +721,7 @@ mod tests {
         );
         assert!(!pick(&mut app, PRESET_KEY, "Battery"));
         assert!(!pick_rendering(app.world_mut(), "50% (FSR)"));
+        assert!(!pick_rendering(app.world_mut(), "33% (FSR)"));
         assert_eq!(app.world().resource::<FramePace>().cap, 120);
         assert_eq!(
             app.world().resource::<Graphics>().upscaler,

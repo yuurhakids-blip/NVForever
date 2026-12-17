@@ -84,6 +84,13 @@ The movement stick is visible: drag with one thumb to move, and swipe empty spac
 with the other thumb to look. Action buttons use original geometric icons; held
 buttons light up. The layout editor's Hints action controls action names and the
 movement guide.
+The default touch layout now includes **Toggle View**, bound through the existing
+Toggle POV control (F by default); move, resize, show or hide it in Customize layout.
+The launcher's **Graphics** page reports the Vulkan GPU and driver identity when Android's
+driver exposes it, and links to Developer options for ROMs that offer per-app game drivers.
+NVForever cannot install or replace Turnip as a system driver. The Android package now
+advertises Vulkan 1.0 as its minimum; runtime rendering still depends on the required Vulkan
+extensions and the capabilities of the installed driver.
 
 Open **Pause > Settings > Mobile > Customize layout** for the touch editor.
 **Controls help / gesture practice** opens the isolated teaching screen. The compact editor
