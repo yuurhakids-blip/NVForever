@@ -5854,6 +5854,7 @@ dependencies = [
  "fnv-install",
  "fnv-save",
  "fnv-util",
+ "image",
  "nvf-build",
  "nvf-settings-layout",
  "serde",
