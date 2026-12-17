@@ -782,7 +782,7 @@ pub(super) fn import_mod_smart(home: &EngineHome, game: Option<&GameInstall>, in
     let session = new_session_id();
     let source_dir = home.mods().join(STAGING).join("fomod-sessions").join(&session);
     let source = source_dir.join("source");
-    let mut staged = match fomod::stage(src, facts) {
+    let staged = match fomod::stage(src, facts) {
         Ok(s) => s,
         Err(e) => {
             let (name, plugins_added) = import_mod(home, game, ini, src, explicit_name, replace)?;
@@ -803,7 +803,7 @@ pub(super) fn import_mod_smart(home: &EngineHome, game: Option<&GameInstall>, in
             let native = crate::mod_archive::native_plugin_files(&home.mods().join(&name));
             Ok(FomodStepResult::Ready { name, plugins: plugins_added, native_plugins: native })
         }
-        fomod::Staged::Wizard(mut wizard) => {
+        fomod::Staged::Wizard(wizard) => {
             std::fs::create_dir_all(&source).map_err(|e| format!("{}: {e}", source.display()))?;
             if src.is_dir() {
                 copy_dir_safe(src, &source)?;
@@ -814,7 +814,7 @@ pub(super) fn import_mod_smart(home: &EngineHome, game: Option<&GameInstall>, in
                 let _ = std::fs::remove_dir_all(&source_dir);
                 return Err("The FOMOD installer could not be kept open.".into());
             }
-            let wizard = match fomod::stage(&source, facts_for_home(home, game, ini)) {
+            let mut wizard = match fomod::stage(&source, facts_for_home(home, game, ini)) {
                 Ok(fomod::Staged::Wizard(w)) => w,
                 _ => { let _ = std::fs::remove_dir_all(&source_dir); return Err("The FOMOD installer could not be reopened.".into()); }
             };
@@ -822,7 +822,7 @@ pub(super) fn import_mod_smart(home: &EngineHome, game: Option<&GameInstall>, in
             fomod_sessions().lock().unwrap().insert(session.clone(), FomodSession::Wizard { wizard, source: source_dir });
             Ok(FomodStepResult::Wizard { session, view })
         }
-        fomod::Staged::ChooseRoot { name, roots, temp } => {
+        fomod::Staged::ChooseRoot { name, temp, .. } => {
             std::fs::create_dir_all(&source).map_err(|e| format!("{}: {e}", source.display()))?;
             if src.is_dir() {
                 copy_dir_safe(src, &source)?;
@@ -849,7 +849,7 @@ pub(super) fn fomod_set_option(_home: &EngineHome, session: &str, group: usize, 
     let mut sessions = fomod_sessions().lock().unwrap();
     let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
     match sess {
-        FomodSession::Wizard { wizard } => { wizard.toggle_option(group, option)?; let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
+        FomodSession::Wizard { wizard, .. } => { wizard.toggle_option(group, option)?; let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
         _ => Err("This FOMOD session has no options.".into()),
     }
 }
@@ -857,7 +857,7 @@ pub(super) fn fomod_next(_home: &EngineHome, session: &str) -> Result<FomodStepR
     let mut sessions = fomod_sessions().lock().unwrap();
     let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
     match sess {
-        FomodSession::Wizard { wizard } => { wizard.next_step()?; let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
+        FomodSession::Wizard { wizard, .. } => { wizard.next_step()?; let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
         _ => Err("This FOMOD session has no steps.".into()),
     }
 }
@@ -865,7 +865,7 @@ pub(super) fn fomod_back(_home: &EngineHome, session: &str) -> Result<FomodStepR
     let mut sessions = fomod_sessions().lock().unwrap();
     let Some(sess) = sessions.get_mut(session) else { return Err("FOMOD session not found.".into()); };
     match sess {
-        FomodSession::Wizard { wizard } => { wizard.back_step(); let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
+        FomodSession::Wizard { wizard, .. } => { wizard.back_step(); let view = wizard.view(); Ok(FomodStepResult::Wizard { session: session.to_string(), view }) }
         _ => Err("This FOMOD session has no steps.".into()),
     }
 }
