@@ -94,7 +94,16 @@ pub fn loose_name(name: &str) -> bool {
 }
 
 pub fn is_game_file(name: &str) -> bool {
+    let l = name.to_ascii_lowercase();
     is_plugin_or_archive(name)
+        || l.ends_with(".dll")
+        || l.ends_with(".so")
+        || l.ends_with(".ini")
+        || l.ends_with(".json")
+        || l.ends_with(".toml")
+        || l.ends_with(".txt")
+        || l.ends_with(".cfg")
+        || l.ends_with(".exe")
 }
 
 pub fn is_mo2_meta(name: &str) -> bool {
@@ -127,6 +136,29 @@ pub fn has_game_files(root: &Path) -> bool {
         false
     }
     walk(root, 6)
+}
+
+pub fn native_plugin_files(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<String>) {
+        if depth == 0 || dir.is_symlink() { return; }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_symlink() { continue; }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+            let lower = name.to_ascii_lowercase();
+            if path.is_dir() {
+                if !name.starts_with('.') && !lower.eq("__macosx") { walk(&path, depth - 1, out); }
+            } else if path.is_file() && (lower.ends_with(".dll") || lower.ends_with(".so")) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, 8, &mut out);
+    out.sort_by_key(|a| a.to_ascii_lowercase());
+    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    out
 }
 
 pub fn hoist(dir: &Path) -> PathBuf {

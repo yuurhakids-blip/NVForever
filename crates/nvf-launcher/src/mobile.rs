@@ -23,6 +23,7 @@ enum Request {
     Mods,
     ModFolder { name: String, change: PluginChange },
     ImportMod { path: PathBuf, name: Option<String>, #[serde(default)] replace: bool },
+    RemoveMod { name: String },
     Plugin { name: String, change: PluginChange },
     SaveStart { fields: start::Fields },
     SetNews { enabled: bool },
@@ -57,6 +58,24 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
             Err(e) => return Err(e.to_string()),
         }
     };
+    // Ensure mobile-friendly performance defaults exist without overwriting user choices.
+    if !matches!(&req, Request::Countdown { .. } | Request::ValidateImport { .. }) {
+        let mut text = ini.clone();
+        let mut changed = false;
+        for (section, key, value) in [
+            ("Settings", "mobile-performance", "Balanced"),
+            ("Settings", "mobile-resolution", "67% (FSR)"),
+            ("Settings", "mobile-fps", "30"),
+        ] {
+            if ini_get(&text, section, key).is_none() {
+                text = ini_set(&text, section, key, value);
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = launch::write_ini(home, false, |_| text.clone());
+        }
+    }
     let ready = || launch::game_from_ini(&ini).filter(|game| game.missing_files().is_empty());
     let news_enabled = || ini_get(&ini, "Launcher", "News").is_none_or(|v| v != "0");
     match req {
@@ -201,10 +220,17 @@ fn handle(home: &EngineHome, req: Request, get: &mut impl FnMut(&str) -> Result<
         Request::ImportMod { path, name, replace } => {
             let game = ready();
             let (imported_name, imported_plugins) = mods::import_mod(home, game.as_ref(), &ini, &path, name.as_deref(), replace)?;
+            let native = crate::mod_archive::native_plugin_files(&home.mods().join(&imported_name));
             Ok(json!({
                 "name": imported_name,
                 "plugins": imported_plugins,
+                "nativePlugins": native,
             }))
+        }
+        Request::RemoveMod { name } => {
+            let game = ready();
+            mods::remove_mod(home, game.as_ref(), &ini, &name)?;
+            Ok(Value::Null)
         }
         Request::Plugin { name, change } => {
             let game = ready().ok_or(IMPORT_FIRST)?;

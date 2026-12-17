@@ -911,7 +911,7 @@ final class MobileLauncher {
             next.put("no_film", noFilm.isChecked()); send("save_start", "fields", next); message("New game start saved.");
         })));
         LinearLayout modFolders = card("Mod folders");
-        add(modFolders, label("Loaded top to bottom; later folders overwrite earlier ones. Turn folders on or off, or import a mod folder or .zip/.tar.gz archive.", 14, weak));
+        add(modFolders, label("Loaded top to bottom; later folders overwrite earlier ones. Turn folders on or off, import a folder/archive (.zip/.7z/.rar/.tar.gz), or remove an imported mod. NVSE/xNVSE/kNVSE script functions supported by this engine can work; Windows plugin DLLs (.dll) are detected but not executed on Android.", 14, weak));
         LinearLayout importRow = row(); add(modFolders, importRow);
         addBar(importRow, tap("Import archive", true, editable(), activity::pickModArchive), true);
         addBar(importRow, tap("Import folder", false, editable(), activity::pickModFolder), true);
@@ -940,6 +940,7 @@ final class MobileLauncher {
                 LinearLayout move = row(); add(modFolders, move);
                 addBar(move, tap("Move up", false, i > 0, () -> changeModFolder(name, "up")), true);
                 addBar(move, tap("Move down", false, i + 1 < folders.length(), () -> changeModFolder(name, "down")), true);
+                addBar(move, tap("Remove", false, true, () -> confirmRemoveMod(name)), true);
             }
         }
         LinearLayout plugins = card("Plugin load order");
@@ -961,6 +962,14 @@ final class MobileLauncher {
         }
     }
     private void changeModFolder(String name, String change) { act(() -> { send("mod_folder", "name", name, "change", change); renderHere(); }); }
+    private void confirmRemoveMod(String name) {
+        new AlertDialog.Builder(activity)
+            .setTitle("Remove mod?")
+            .setMessage("Remove \"" + name + "\" from the mod list and delete its imported folder from app storage? This does not touch your original game files.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Remove", (d, w) -> act(() -> { send("remove_mod", "name", name); message("Removed mod \"" + name + "\"."); renderHere(); }))
+            .show();
+    }
     private void changePlugin(String name, String change) { act(() -> { send("plugin", "name", name, "change", change); renderHere(); }); }
     private interface Action { void run() throws IOException, JSONException; }
     private void act(Action action) {
