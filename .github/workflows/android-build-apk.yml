@@ -59,7 +59,7 @@ jobs:
             args+=(--release)
           fi
           python3 tools/android/build.py "${args[@]}"
-      - name: Build unsigned release APK
+      - name: Build release APK
         shell: bash
         run: |
           gradle -p android --no-daemon --max-workers=2 :app:assembleRelease
@@ -68,5 +68,5 @@ jobs:
           name: NVForever-Android-APK
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/release/app-release-unsigned.apk
+            android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

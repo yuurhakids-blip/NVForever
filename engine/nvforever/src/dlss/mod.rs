@@ -1077,8 +1077,23 @@ pub fn render_plugin(benchmarking: bool) -> bevy::render::RenderPlugin {
     // Benchmark diagnostics need timestamps. Pipeline-statistics queries can be left
     // open by the exterior prepass when its draw list is still being built.
     let disabled_features = benchmarking.then_some(wgpu::Features::PIPELINE_STATISTICS_QUERY);
+    // Android Vulkan drivers commonly omit VK_EXT_debug_utils; wgpu's debug/validation
+    // instance flags can panic when loading that extension. Keep Android on the plain
+    // instance flags and leave other platforms on Bevy/wgpu defaults.
+    #[cfg(target_os = "android")]
+    let instance_flags = wgpu::InstanceFlags::empty();
+    #[cfg(not(target_os = "android"))]
+    let instance_flags = wgpu::InstanceFlags::default();
     bevy::render::RenderPlugin {
-        render_creation: bevy::render::settings::WgpuSettings { adapter_name, adapter_choice, memory_hints, disabled_features, ..default() }.into(),
+        render_creation: bevy::render::settings::WgpuSettings {
+            adapter_name,
+            adapter_choice,
+            memory_hints,
+            disabled_features,
+            instance_flags,
+            ..default()
+        }
+        .into(),
         ..default()
     }
 }
