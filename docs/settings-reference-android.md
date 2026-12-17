@@ -15,9 +15,7 @@ Android groups these actions under Mobile; desktop keeps them in Controls › To
 ### `touch-layout-editor-v1`: Customize layout
 
 Opens the existing control editor over the paused Settings page. Move or resize
-controls and change opacity, aiming or profiles. The Style / profiles page can add a
-layout into an empty slot and delete the selected saved layout; saved layouts remain
-limited to eight slots. Save uses `touch-controls.json`;
+controls and change opacity, aiming or profiles. Save uses `touch-controls.json`;
 Cancel or Escape restores the original draft. Both return to Settings. The action
 does not persist an open session and refuses another active form or a window
 smaller than 400 × 300 logical units.
@@ -27,6 +25,10 @@ smaller than 400 × 300 logical units.
 Opens isolated movement, aiming and gesture lessons without sending gameplay
 actions. Close or Escape returns to Settings. Its existing saved key is unchanged.
 These actions replace the removed persistent settings/help shortcuts on the HUD.
+The Customize layout editor's Style / profiles page also offers Add button and
+Remove button. Add restores an available built-in action hidden from the current
+game or menu layout; Remove hides the selected button. Visibility and placement are
+saved with the rest of `touch-controls.json`.
 
 ## Mobile optional interaction preferences
 
@@ -113,14 +115,12 @@ thermal status are not editable in the launcher.
 | Mobile > Dialogue | `touch-dialogue`, `dialogue-theme-v1`, `dialogue-touch-choice`, `dialogue-speaker-side`, `dialogue-device-side-v1`, `dialogue-background-tint-v1`, `dialogue-hints-v1`, `dialogue-choice-text-size`, `dialogue-subtitle-text-size`, `dialogue-background-opacity-v1`, `dialogue-frame-opacity-v1` | Touch dialogue off leaves its choices saved. Speaker side applies to Field Notes, Retro Console and Wrist Terminal; Device dialogue side places Wrist Terminal and Retro Console Right (default) or Left; backing, accent, tint and hints apply to Field Notes only. |
 | Mobile > Lockpicking | `lockpick-touch`, `lockpick-touch-hints`, `lockpick-touch-size` | Choose the touch scheme, its hints (Off by default on Android) and control size. |
 | Mobile > Interface size | `menu-scale`, `settings-menu-scale-v1`, `ui-scale`, `hud-scale-v2`, `hud-health-size-v1`, `hud-action-points-size-v1`, `hud-compass-size-v1`, `barter-menu-size-v1`, `repair-menu-size-v1`, `workbench-menu-size-v1` | HUD and menu sizes are independent. `settings-menu-scale-v1` (80–200%, default 100% = exact desktop) and `menu-scale` (50–200% on Android, default 100%, with main-menu viewport clamping so entries stay on screen); Barter/Repair/Workbench (50–200%) default to 150% on Android. |
-| Mobile > Mobile performance | `mobile-performance`, `mobile-fps`, `mobile-resolution`, `mobile-thermal-auto`, `mobile-thermal-status` | Fresh installs start at Battery: 30 FPS, 50% plain render scale with FSR off and Fast shadows; saved graphics choices are kept. Choose FSR Quality/Balanced/Performance/Ultra Performance to reconstruct a lower resolution, or plain 75%/50%/33% with FSR off. Plain modes still spatially scale the image to the display. Balanced preset uses 60 FPS and FSR Quality; Quality uses 60 FPS and native resolution. Thermal adjustment is off by default and changes the active frame cap and FSR quality temporarily. |
+| Mobile > Mobile performance | `mobile-performance`, `mobile-fps`, `mobile-resolution`, `mobile-thermal-auto`, `mobile-thermal-status` | Battery selects 30 FPS, 50% FSR and Fast shadows. Balanced selects 60 FPS, 67% FSR and Smooth. Quality selects 60 FPS, native resolution and Smooth. The resolution row also offers 75%, 50% and 33% spatial render scales without FSR. Thermal adjustment is off by default and changes the active frame cap and FSR quality temporarily. |
 | Controls > Controller | `controller-ads-v1`, `controller-dead-zone-v1`, `controller-toggle-aim-v1`, `controller-hold-sneak-v1` | These rows are shown for controller input. Main's Input and Aim Assist rows keep their original placement. |
 
-Fresh Android settings start with Fast shadow filtering; later starts respect saved choices.
+Android launcher play defaults to Smooth shadow filtering and respects saved choices.
 Changing a preset's frame limit, upscaler or shadow filter can make it show as Custom.
 Older Battery profiles with Smooth keep their settings and show as Custom until Battery is selected again.
-
-The Android renderer continues to require Vulkan and uses the system-provided driver. The launcher no longer includes a Vulkan GPU/driver probe or driver-settings shortcut.
 
 Additionally, Android defaults the existing `Controls > Look` horizontal/mouse (`controls:sensitivity`) and vertical (`controls:vertical`) look sensitivities to `1.25` (1.25x); desktop defaults remain `1.0` (`0.0020` / `1.0`).
 

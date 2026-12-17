@@ -2,6 +2,15 @@ name: android-build-apk
 
 on:
   workflow_dispatch:
+    inputs:
+      profile:
+        description: Cargo profile for native library
+        required: false
+        default: android-dev
+        type: choice
+        options:
+          - android-dev
+          - release
   push:
     branches: [ main, master ]
     paths:
@@ -26,7 +35,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: engine -> target-android
-          shared-key: android-arm64-release
+          shared-key: ${{ inputs.profile == 'release' && 'android-arm64-release' || 'android-arm64-dev' }}
       - name: Java 17 and pinned Android SDK/NDK
         shell: bash
         run: |
@@ -40,11 +49,24 @@ jobs:
           echo "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  $RUNNER_TEMP/gradle.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
-      - name: Build ARM64 release APK
+      - name: Build ARM64 debug APK
         shell: bash
-        run: python3 tools/android/build.py --jobs 2 --release
+        env:
+          NVF_ANDROID_PROFILE: ${{ inputs.profile || 'android-dev' }}
+        run: |
+          args=(--jobs 2)
+          if [[ "$NVF_ANDROID_PROFILE" == "release" ]]; then
+            args+=(--release)
+          fi
+          python3 tools/android/build.py "${args[@]}"
+      - name: Build release APK
+        shell: bash
+        run: |
+          gradle -p android --no-daemon --max-workers=2 :app:assembleRelease
       - uses: actions/upload-artifact@v7
         with:
-          name: NVForever-Android-Release-APK
-          path: android/app/build/outputs/apk/release/app-release.apk
+          name: NVForever-Android-APK
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

@@ -118,11 +118,9 @@ def main() -> None:
         command.extend(["--project-cache-dir", str(args.gradle_build_dir / "project-cache")])
     # Incremental APK updates can retain an obsolete native payload outside the
     # active ZIP directory. Recreate app packaging, preserving the Rust cache.
-    variant = "release" if args.release else "debug"
-    command.extend([":app:clean", f":app:assemble{variant.capitalize()}"])
+    command.extend([":app:clean", ":app:assembleDebug"])
     subprocess.run(command, cwd=ROOT / "android", env=env, check=True)
-    output = args.gradle_build_dir / "app" if args.gradle_build_dir else ROOT / "android/app/build"
-    print(output / f"outputs/apk/{variant}/app-{variant}.apk")
+    print((args.gradle_build_dir / "app" if args.gradle_build_dir else ROOT / "android/app/build") / "outputs/apk/debug/app-debug.apk")
 
 
 if __name__ == "__main__":

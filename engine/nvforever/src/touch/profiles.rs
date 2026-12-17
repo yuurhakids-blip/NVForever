@@ -163,8 +163,8 @@ pub const ACTIONS: [&str; 14] = [
     "Save",
     "Cancel",
     "Layout",
-    "Add layout",
-    "Delete layout",
+    "Add button",
+    "Remove button",
 ];
 
 pub fn cycle<'a>(current: &str, ids: impl IntoIterator<Item = &'a str>) -> &'a str {

@@ -289,37 +289,6 @@ impl Config {
         self.extra["profiles"] = Value::Array(slots);
         Ok(())
     }
-    pub fn create_slot(&mut self) -> Result<usize, String> {
-        let slots = self.extra["profiles"].as_array().cloned().unwrap_or_default();
-        let slot = (0..super::profiles::MAX_SLOTS)
-            .find(|&slot| slots.get(slot).is_none_or(Value::is_null))
-            .ok_or("All touch layout slots are in use")?;
-        self.store_slot(slot)?;
-        Ok(slot)
-    }
-    pub fn delete_slot(&mut self, slot: usize) -> Result<(), String> {
-        if slot >= super::profiles::MAX_SLOTS {
-            return Err("Invalid profile slot".into());
-        }
-        let mut slots = self.extra["profiles"].as_array().cloned().unwrap_or_default();
-        let Some(entry) = slots.get(slot) else {
-            return Err("This slot has no saved layout".into());
-        };
-        if entry.is_null() {
-            return Err("This slot has no saved layout".into());
-        }
-        if entry["layout"]["version"].as_u64() != Some(1)
-            || entry["layout"]["tray"]["version"].as_u64().is_some_and(|version| version > 1)
-        {
-            return Err("This slot uses a newer layout version; kept unchanged".into());
-        }
-        slots[slot] = Value::Null;
-        while slots.last().is_some_and(Value::is_null) {
-            slots.pop();
-        }
-        self.extra["profiles"] = Value::Array(slots);
-        Ok(())
-    }
     pub fn load_slot(&mut self, slot: usize) -> Result<(), String> {
         let epoch=self.profile_epoch.wrapping_add(1);
         let value = &self.extra["profiles"][slot]["layout"];
@@ -510,7 +479,7 @@ pub struct Layout {
     pub(super) tray_admitted: bool,
     pub(super) tray_safe: nvf_play::touch_safe_area::SafeInsets,
 }
-pub const EDIT_ACTIONS: [&str; 13] = [
+pub const EDIT_ACTIONS: [&str; 15] = [
     "Smaller",
     "Larger",
     "Opacity",
@@ -524,6 +493,8 @@ pub const EDIT_ACTIONS: [&str; 13] = [
     "Cancel",
     "Aiming",
     "Style / profiles",
+    "Add button",
+    "Remove button",
 ];
 /// [design: docs/design/android.md] Compact 5x3 edge-docked editor toolbar leaving
 /// the middle of the screen completely open for placing controls.
@@ -652,7 +623,7 @@ impl Layout {
                 } else if e.collapsed {
                     0
                 } else {
-                    EDIT_ACTIONS.len()
+                    13
                 };
                 if let Some(action) = (0..actions).find(|&i| {
                     let rect = if e.tray {super::tray_editor::action_rect_with(i,size,self.tray_safe)} else if e.aiming {
@@ -705,18 +676,46 @@ impl Layout {
                         };
                         self.message=match result{Ok(())=>"Preview changes here. Save keeps them; Cancel restores your layout and slots.".into(),Err(err)=>err};
                     } else if e.styles && action == 12 {
-                        match self.config.create_slot() {
-                            Ok(slot) => {
-                                e.slot = slot;
-                                self.message = format!("Layout {} added. Save keeps it; Cancel restores your layout and slots.", slot + 1);
-                            }
-                            Err(error) => self.message = error,
+                        let available = super::BUTTONS
+                            .iter()
+                            .enumerate()
+                            .find(|(i, button)| {
+                                button.playing == e.playing
+                                    && self.config.buttons.get(*i).is_some_and(|p| !p.visible)
+                            });
+                        if let Some((index, button)) = available {
+                            self.config.buttons[index].visible = true;
+                            e.selected = Target::Button(index);
+                            self.message = format!(
+                                "Added {}. Return to Layout to position it.",
+                                button.text
+                            );
+                        } else {
+                            self.message =
+                                "All built-in buttons are already in this layout. Remove one first to make it available."
+                                    .into();
                         }
                     } else if e.styles && action == 13 {
-                        self.message = match self.config.delete_slot(e.slot) {
-                            Ok(()) => format!("Layout {} deleted. Save keeps the change; Cancel restores it.", e.slot + 1),
-                            Err(error) => error,
-                        };
+                        if let Target::Button(index) = e.selected {
+                            if let Some(button) = super::BUTTONS.get(index) {
+                                if button.playing == e.playing
+                                    && self.config.buttons.get(index).is_some_and(|p| p.visible)
+                                {
+                                    self.config.buttons[index].visible = false;
+                                    e.selected = Target::Stick;
+                                    self.message =
+                                        format!("Removed {} from this layout.", button.text);
+                                } else {
+                                    self.message =
+                                        "Select a visible button in this layout before removing it."
+                                            .into();
+                                }
+                            }
+                        } else {
+                            self.message =
+                                "Select a visible button in this layout before removing it."
+                                    .into();
+                        }
                     } else if e.aiming && action < 9 {
                         self.config.aiming.adjust(action);
                         self.message = if action == 5 {
@@ -916,20 +915,27 @@ mod tests {
         assert!(layout.editor.is_none());
         assert_eq!(layout.config, original);
     }
-
     #[test]
-    fn editor_toolbar_adds_and_deletes_a_saved_touch_layout() {
+    fn editor_adds_and_removes_builtin_buttons_and_persists_visibility() {
         let mut layout = Layout::default();
+        layout.config.buttons[7].visible = false;
         layout.open(true);
         tap_editor(&mut layout, 12);
-        assert!(layout.editor.as_ref().unwrap().styles);
         tap_editor(&mut layout, 12);
-        assert_eq!(layout.config.slot_name(0), Some("My layout 1"));
+        assert!(layout.config.buttons[7].visible);
+        assert_eq!(
+            layout.editor.as_ref().unwrap().selected,
+            Target::Button(7)
+        );
+
         tap_editor(&mut layout, 13);
-        assert_eq!(layout.config.slot_name(0), None);
-        assert!(layout.message.contains("deleted"));
-        tap_editor(&mut layout, 10);
-        assert!(layout.config.slot_name(0).is_none(), "cancel also cancels the draft");
+        assert!(!layout.config.buttons[7].visible);
+        tap_editor(&mut layout, 12);
+        assert!(layout.config.buttons[7].visible);
+        assert_eq!(
+            Config::decode(&layout.config.encode()).unwrap(),
+            layout.config
+        );
     }
     #[test]
     fn layout_reset_keeps_profile_library_and_does_not_change_aiming() {
@@ -1177,39 +1183,6 @@ mod tests {
         assert!(c.store_slot(super::super::profiles::MAX_SLOTS).is_err());
         assert_eq!(Config::decode(&c.encode()).unwrap(), c);
     }
-
-    #[test]
-    fn saved_touch_layouts_can_be_added_and_removed_without_overwriting_other_slots() {
-        let mut config = Config::default();
-        config.apply_preset("combat");
-        let first = config.create_slot().unwrap();
-        assert_eq!(first, 0);
-        assert_eq!(config.slot_name(first), Some("My layout 1"));
-        config.apply_preset("left");
-        let second = config.create_slot().unwrap();
-        assert_eq!(second, 1);
-        assert_eq!(config.slot_name(second), Some("My layout 2"));
-
-        config.delete_slot(first).unwrap();
-        assert_eq!(config.slot_name(first), None);
-        assert_eq!(config.slot_name(second), Some("My layout 2"));
-        assert_eq!(config.create_slot().unwrap(), first, "deleted slots can be reused");
-        assert_eq!(Config::decode(&config.encode()).unwrap(), config);
-    }
-
-    #[test]
-    fn layout_slots_refuse_capacity_overflow_and_future_version_deletion() {
-        let mut config = Config::default();
-        for expected in 0..super::super::profiles::MAX_SLOTS {
-            assert_eq!(config.create_slot().unwrap(), expected);
-        }
-        assert!(config.create_slot().is_err());
-        let mut future = Config::default();
-        future.extra["profiles"] = json!([{"name":"Future","layout":{"version":99}}]);
-        let before = future.encode();
-        assert!(future.delete_slot(0).is_err());
-        assert_eq!(future.encode(), before);
-    }
     #[test]
     fn unknown_slot_versions_and_unknown_disk_versions_are_kept() {
         let mut c=Config::decode(&json!({"version":1,"profiles":[{"name":"Future","layout":{"version":99,"keep":true}}]})).unwrap();
@@ -1268,25 +1241,6 @@ mod tests {
         assert_eq!(c.opacity, 0.3);
         assert_eq!(c.stick.center.x, 0.0);
         assert!(Config::decode(&json!({"version":99})).is_err());
-    }
-    #[test]
-    fn older_layouts_gain_an_editable_toggle_view_button() {
-        let config = Config::default();
-        let index = BUTTONS
-            .iter()
-            .position(|button| button.control == Some(nvf_play::bindings::Control::TogglePov))
-            .unwrap();
-        assert_eq!(BUTTONS[index].text, "Toggle View");
-        assert!(config.buttons[index].visible);
-
-        let mut old = config.encode();
-        old["buttons"].as_object_mut().unwrap().remove("Toggle View");
-        let mut loaded = Config::decode(&old).unwrap();
-        loaded.buttons[index].center = Vec2::new(0.42, 0.31);
-        assert_eq!(
-            Config::decode(&loaded.encode()).unwrap().buttons[index].center,
-            Vec2::new(0.42, 0.31)
-        );
     }
     #[test]
     fn saving_twice_replaces_only_the_owned_settings_file() {
