@@ -5,6 +5,7 @@ use crate::graphics::{Graphics, SHADOW_FILTERS};
 use crate::upscaler::{UpscaleQuality, UpscalerChoice};
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use nvf_play::settings::{self, ChoiceList, Setting, Settings, choice_part};
 
 pub(crate) const PRESET_KEY: &str = "mobile-performance";
